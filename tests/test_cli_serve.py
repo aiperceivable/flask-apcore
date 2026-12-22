@@ -433,12 +433,12 @@ class TestServeExplorer:
 
 _has_apcore_mcp = True
 try:
-    import apcore_mcp  # noqa: F401
+    import apcore_kit.mcp  # noqa: F401
 except ImportError:
     _has_apcore_mcp = False
 
 
-@pytest.mark.skipif(not _has_apcore_mcp, reason="apcore-mcp not installed")
+@pytest.mark.skipif(not _has_apcore_mcp, reason="apcore-kit[mcp] not installed")
 class TestServeJwtAuth:
     """--jwt-secret, --jwt-algorithm, --jwt-audience, --jwt-issuer flags."""
 
@@ -523,11 +523,11 @@ class TestServeJwtAuth:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(not _has_apcore_mcp, reason="apcore-mcp not installed")
+@pytest.mark.skipif(not _has_apcore_mcp, reason="apcore-kit[mcp] not installed")
 class TestDoServeForwardsAuthenticator:
-    """_do_serve passes authenticator through to apcore_mcp.serve()."""
+    """_do_serve passes authenticator through to apcore_kit.mcp.serve()."""
 
-    @patch("apcore_mcp.serve")
+    @patch("apcore_kit.mcp.serve")
     def test_authenticator_forwarded(self, mock_serve):
         from flask_apcore.cli import _do_serve
 
@@ -544,7 +544,7 @@ class TestDoServeForwardsAuthenticator:
         mock_serve.assert_called_once()
         assert mock_serve.call_args.kwargs["authenticator"] is sentinel
 
-    @patch("apcore_mcp.serve")
+    @patch("apcore_kit.mcp.serve")
     def test_no_authenticator_not_in_kwargs(self, mock_serve):
         from flask_apcore.cli import _do_serve
 
@@ -566,21 +566,21 @@ class TestDoServeForwardsAuthenticator:
 
 
 class TestJwtAuthenticatorImportError:
-    """serve raises ClickException when apcore-mcp < 0.7.0 (no JWTAuthenticator)."""
+    """serve raises ClickException when apcore_kit.mcp has no JWTAuthenticator."""
 
     def test_jwt_authenticator_import_error(self, serve_app):
         import types
 
-        # Create a fake apcore_mcp module without JWTAuthenticator
-        fake_module = types.ModuleType("apcore_mcp")
+        # Create a fake apcore_kit.mcp module without JWTAuthenticator
+        fake_module = types.ModuleType("apcore_kit.mcp")
         fake_module.serve = MagicMock()
 
-        with patch.dict("sys.modules", {"apcore_mcp": fake_module}):
+        with patch.dict("sys.modules", {"apcore_kit.mcp": fake_module}):
             runner = serve_app.test_cli_runner()
             result = runner.invoke(args=["apcore", "serve", "--jwt-secret", "a-long-enough-secret"])
 
             assert result.exit_code != 0
-            assert "apcore-mcp>=0.23.4" in result.output
+            assert "apcore-kit[mcp]>=0.3.0" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -589,7 +589,7 @@ class TestJwtAuthenticatorImportError:
 
 
 class TestDoServeImportError:
-    """_do_serve raises ClickException when apcore-mcp not installed."""
+    """_do_serve raises ClickException when apcore-kit[mcp] not installed."""
 
     def test_import_error_message(self):
         from flask_apcore.cli import _do_serve
@@ -598,8 +598,8 @@ class TestDoServeImportError:
         mock_registry = MagicMock()
         mock_registry.count = 1
 
-        with patch.dict("sys.modules", {"apcore_mcp": None}):
-            with pytest.raises(click.ClickException, match="apcore-mcp is required"):
+        with patch.dict("sys.modules", {"apcore_kit.mcp": None}):
+            with pytest.raises(click.ClickException, match=r"apcore-kit\[mcp\] is required"):
                 _do_serve(
                     mock_registry,
                     transport="stdio",
@@ -607,3 +607,126 @@ class TestDoServeImportError:
                     port=9100,
                     name="test",
                 )
+
+
+# ---------------------------------------------------------------------------
+# Approval handler resolution (APCore 0.35 InMemoryApprovalHandler)
+# ---------------------------------------------------------------------------
+
+
+class TestApprovalHandlerResolution:
+    """Approval modes resolve to APCore 0.35 ApprovalHandler instances."""
+
+    def test_off_returns_none(self):
+        from flask_apcore.cli import _resolve_approval_handler
+
+        assert _resolve_approval_handler("off") is None
+
+    def test_auto_approve_uses_in_memory_handler(self):
+        from apcore_kit.core import ApprovalHandler, InMemoryApprovalHandler
+
+        from flask_apcore.cli import _resolve_approval_handler
+
+        handler = _resolve_approval_handler("auto-approve")
+        assert isinstance(handler, InMemoryApprovalHandler)
+        assert isinstance(handler, ApprovalHandler)
+        assert handler._default_decision == "approved"
+
+    def test_always_deny_uses_in_memory_handler(self):
+        from apcore_kit.core import InMemoryApprovalHandler
+
+        from flask_apcore.cli import _resolve_approval_handler
+
+        handler = _resolve_approval_handler("always-deny")
+        assert isinstance(handler, InMemoryApprovalHandler)
+        assert handler._default_decision == "rejected"
+
+    @pytest.mark.skipif(not _has_apcore_mcp, reason="apcore-kit[mcp] not installed")
+    def test_elicit_returns_elicitation_handler(self):
+        from apcore_kit.mcp import ElicitationApprovalHandler
+
+        from flask_apcore.cli import _resolve_approval_handler
+
+        assert isinstance(_resolve_approval_handler("elicit"), ElicitationApprovalHandler)
+
+    def test_unknown_mode_raises(self):
+        import click
+
+        from flask_apcore.cli import _resolve_approval_handler
+
+        with pytest.raises(click.ClickException, match="Unknown approval mode"):
+            _resolve_approval_handler("bogus")
+
+
+class TestOutputFormatterResolution:
+    """Output formatter paths resolve through apcore_kit.toolkit."""
+
+    def test_none_returns_none(self):
+        from flask_apcore.cli import _resolve_output_formatter
+
+        assert _resolve_output_formatter(None) is None
+
+    def test_toolkit_formatter_resolves(self):
+        from apcore_kit.toolkit import to_markdown
+
+        from flask_apcore.cli import _resolve_output_formatter
+
+        assert _resolve_output_formatter("apcore_kit.toolkit.to_markdown") is to_markdown
+
+    def test_legacy_toolkit_path_is_translated(self):
+        from apcore_kit.toolkit import to_markdown
+
+        from flask_apcore.cli import _resolve_output_formatter
+
+        assert _resolve_output_formatter("apcore_toolkit.to_markdown") is to_markdown
+
+    def test_invalid_path_raises_click_exception(self):
+        import click
+
+        from flask_apcore.cli import _resolve_output_formatter
+
+        with pytest.raises(click.ClickException, match="Cannot resolve output formatter"):
+            _resolve_output_formatter("nonexistent_pkg.nope")
+
+
+# ---------------------------------------------------------------------------
+# HTTP serving builds a remote-governance-ready BoundEntry
+# ---------------------------------------------------------------------------
+
+
+class TestServeNetworkGovernance:
+    """HTTP/SSE serving with ACL + JWT builds a governed BoundEntry."""
+
+    @patch("flask_apcore.cli._do_serve")
+    def test_http_serve_passes_bound_entry(self, mock_do_serve, tmp_path):
+        from apcore_kit.core import BoundEntry
+
+        acl_file = tmp_path / "acl.yaml"
+        acl_file.write_text(
+            "default_effect: deny\n"
+            "rules:\n"
+            "  - callers: ['*']\n"
+            "    targets: ['*']\n"
+            "    effect: allow\n"
+        )
+        app = Flask(__name__)
+        app.config["TESTING"] = True
+        app.config["APCORE_MODULE_DIR"] = str(tmp_path / "modules")
+        app.config["APCORE_AUTO_DISCOVER"] = False
+        app.config["APCORE_ACL_PATH"] = str(acl_file)
+        app.add_url_rule("/health", "health_check", dummy_handler, methods=["GET"])
+        Apcore(app)
+        with app.app_context():
+            runner = app.test_cli_runner()
+            assert runner.invoke(args=["apcore", "scan"]).exit_code == 0
+
+        runner = app.test_cli_runner()
+        result = runner.invoke(
+            args=["apcore", "serve", "--http", "--jwt-secret", "a-long-enough-secret"]
+        )
+
+        assert result.exit_code == 0, result.output
+        mock_do_serve.assert_called_once()
+        entry = mock_do_serve.call_args.args[0]
+        assert isinstance(entry, BoundEntry)
+        assert entry.remote_governance_ready is True

@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 import yaml
-from apcore import ModuleAnnotations
+from apcore_kit.core import ModuleAnnotations
 
 from flask_apcore.output import get_writer
 from flask_apcore.output.registry_writer import RegistryWriter
@@ -213,7 +213,7 @@ class TestGetWriter:
         assert isinstance(writer, YAMLWriter)
 
     def test_python_returns_python_writer(self):
-        from apcore_toolkit import PythonWriter
+        from apcore_kit.toolkit import PythonWriter
 
         writer = get_writer("python")
         assert isinstance(writer, PythonWriter)
@@ -221,3 +221,47 @@ class TestGetWriter:
     def test_unknown_raises_value_error(self):
         with pytest.raises(ValueError, match="Unknown output format"):
             get_writer("csv")
+
+
+def _roundtrip_target() -> dict:
+    return {"ok": True}
+
+
+def test_yaml_writer_round_trips_through_binding_loader(tmp_path):
+    from apcore_kit.core import Registry
+    from apcore_kit.toolkit import BindingLoader
+
+    modules = [
+        _make_module(
+            module_id="test.roundtrip",
+            target=f"{__name__}:_roundtrip_target",
+            annotations=ModuleAnnotations(readonly=True),
+            display={"alias": "roundtrip"},
+        )
+    ]
+    results = YAMLWriter().write(modules, str(tmp_path))
+    assert len(results) == 1
+
+    parsed = yaml.safe_load((tmp_path / results[0].path).read_text())
+    entry = parsed["bindings"][0]
+    assert "examples" not in entry
+    assert "suggested_alias" not in entry
+    assert entry["display"] == {"alias": "roundtrip"}
+
+    registry = Registry()
+    loaded = BindingLoader().load_binding_dir(str(tmp_path), registry)
+    assert [m.module_id for m in loaded] == ["test.roundtrip"]
+
+
+def test_python_writer_emits_unified_imports(tmp_path):
+    from flask_apcore.output import get_writer
+
+    writer = get_writer("python")
+    results = writer.write([_make_module(annotations=ModuleAnnotations(readonly=True))], str(tmp_path))
+
+    assert len(results) == 1
+    assert results[0].path is not None
+    source = (tmp_path / results[0].path).read_text()
+    assert "from apcore_kit.core.decorator import module" in source
+    assert "from apcore_kit.core import ModuleAnnotations" in source
+    compile(source, results[0].path, "exec")

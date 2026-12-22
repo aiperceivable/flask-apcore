@@ -1,0 +1,12 @@
+# Demo ACL for the Task Manager example.
+#
+# APCore 0.35 requires a default-deny ACL for HTTP/SSE remote governance.
+# This demo allows every caller to call every module; replace the rule with
+# real caller/role/argument conditions in production.
+default_effect: deny
+
+rules:
+  - description: Demo allows all callers to call all task-manager modules
+    callers: ["*"]
+    targets: ["*"]
+    effect: allow

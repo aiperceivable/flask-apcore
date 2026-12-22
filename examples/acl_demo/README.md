@@ -16,8 +16,9 @@ framework integrations.
 
 ## How it works
 
-1. `APCORE_ACL_PATH` points apcore at [`acl.yaml`](./acl.yaml). flask-apcore's
-   Executor loads it (`ACL.load(path)`) and enforces it on every module call.
+1. `APCORE_ACL_PATH` points APCore at [`acl.yaml`](./acl.yaml). flask-apcore
+   loads it with `ACL.load(path)` from `apcore_kit.config` and builds the
+   governed Executor with `ACLAuthorizer(acl)`, enforcing it on every module call.
 2. A (simulated) `before_request` hook reads a comma-separated `X-Roles` header
    and attaches a user with `roles` to `g.user`.
 3. Each route builds an apcore `Context` from the request via

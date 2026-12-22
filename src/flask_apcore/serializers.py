@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from apcore_toolkit.serializers import annotations_to_dict
+from apcore_kit.toolkit import annotations_to_dict
 
 from flask_apcore.scanners.base import ScannedModule
 

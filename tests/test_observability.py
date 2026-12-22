@@ -1,4 +1,8 @@
-"""Tests for flask_apcore.observability – setup_observability()."""
+"""Tests for flask_apcore.observability – setup_observability().
+
+APCore 0.35 replaced the middleware chain with Step 11 OutcomeObservers.
+Tracing middleware/exporters were retired with no replacement.
+"""
 
 from __future__ import annotations
 
@@ -40,10 +44,10 @@ def _setup(app: Flask) -> dict:
 class TestNothingEnabled:
     """When tracing, metrics, and logging are all disabled."""
 
-    def test_empty_middleware_list(self) -> None:
+    def test_empty_observer_list(self) -> None:
         app = _make_app()
         ext_data = _setup(app)
-        assert ext_data["observability_middlewares"] == []
+        assert ext_data["outcome_observers"] == []
 
     def test_no_metrics_collector(self) -> None:
         app = _make_app()
@@ -52,51 +56,40 @@ class TestNothingEnabled:
 
 
 # ===========================================================================
-# Tracing enabled
+# Tracing enabled (retired in APCore 0.35)
 # ===========================================================================
 
 
 class TestTracingEnabled:
-    """When APCORE_TRACING_ENABLED is True."""
+    """APCORE_TRACING_ENABLED is accepted but in-tree tracing is retired."""
 
-    def test_stdout_exporter_by_default(self) -> None:
+    def test_tracing_retired_logs_warning_and_only_error_history(self, caplog) -> None:
+        from apcore_kit.core.perception import ErrorHistoryObserver
+
+        app = _make_app(APCORE_TRACING_ENABLED=True)
+        with caplog.at_level("WARNING", logger="flask_apcore"):
+            ext_data = _setup(app)
+        observers = ext_data["outcome_observers"]
+        # Error history is still enabled for any observability setting.
+        assert len(observers) == 1
+        assert isinstance(observers[0], ErrorHistoryObserver)
+        assert "APCORE_TRACING_ENABLED" in caplog.text
+
+    def test_tracing_exporter_settings_do_not_fail(self) -> None:
+        for exporter in ("stdout", "memory", "otlp"):
+            app = _make_app(
+                APCORE_TRACING_ENABLED=True,
+                APCORE_TRACING_EXPORTER=exporter,
+            )
+            ext_data = _setup(app)
+            assert len(ext_data["outcome_observers"]) == 1
+
+    def test_error_history_instance_stored(self) -> None:
+        from apcore_kit.core.perception import ErrorHistory
+
         app = _make_app(APCORE_TRACING_ENABLED=True)
         ext_data = _setup(app)
-        mws = ext_data["observability_middlewares"]
-        assert len(mws) == 2  # tracing + error_history
-        from apcore.observability.tracing import TracingMiddleware
-
-        assert isinstance(mws[0], TracingMiddleware)
-
-    def test_memory_exporter(self) -> None:
-        app = _make_app(
-            APCORE_TRACING_ENABLED=True,
-            APCORE_TRACING_EXPORTER="memory",
-        )
-        ext_data = _setup(app)
-        mws = ext_data["observability_middlewares"]
-        assert len(mws) == 2  # tracing + error_history
-        from apcore.observability.tracing import TracingMiddleware
-
-        assert isinstance(mws[0], TracingMiddleware)
-
-    def test_otlp_exporter_raises_without_deps(self) -> None:
-        """OTLPExporter requires opentelemetry packages; if missing, ImportError."""
-        app = _make_app(
-            APCORE_TRACING_ENABLED=True,
-            APCORE_TRACING_EXPORTER="otlp",
-        )
-        # This may or may not raise depending on whether opentelemetry is installed.
-        # We just verify setup_observability processes tracing correctly.
-        try:
-            ext_data = _setup(app)
-            mws = ext_data["observability_middlewares"]
-            assert len(mws) >= 1
-            from apcore.observability.tracing import TracingMiddleware
-
-            assert isinstance(mws[0], TracingMiddleware)
-        except ImportError:
-            pass  # Expected if opentelemetry is not installed
+        assert isinstance(ext_data["error_history"], ErrorHistory)
 
 
 # ===========================================================================
@@ -107,21 +100,32 @@ class TestTracingEnabled:
 class TestMetricsEnabled:
     """When APCORE_METRICS_ENABLED is True."""
 
-    def test_metrics_middleware_created(self) -> None:
+    def test_metrics_observer_created(self) -> None:
+        from apcore_kit.core.perception import ErrorHistoryObserver
+        from apcore_kit.ops import MetricsObserver, UsageObserver
+
         app = _make_app(APCORE_METRICS_ENABLED=True)
         ext_data = _setup(app)
-        mws = ext_data["observability_middlewares"]
-        assert len(mws) == 3  # metrics + error_history + usage
-        from apcore.observability.metrics import MetricsMiddleware
-
-        assert isinstance(mws[0], MetricsMiddleware)
+        observers = ext_data["outcome_observers"]
+        # metrics + error_history + usage
+        assert len(observers) == 3
+        assert isinstance(observers[0], MetricsObserver)
+        assert isinstance(observers[1], ErrorHistoryObserver)
+        assert isinstance(observers[2], UsageObserver)
 
     def test_metrics_collector_stored(self) -> None:
         app = _make_app(APCORE_METRICS_ENABLED=True)
         ext_data = _setup(app)
-        from apcore.observability.metrics import MetricsCollector
+        from apcore_kit.ops import MetricsCollector
 
         assert isinstance(ext_data["metrics_collector"], MetricsCollector)
+
+    def test_usage_collector_stored(self) -> None:
+        app = _make_app(APCORE_METRICS_ENABLED=True)
+        ext_data = _setup(app)
+        from apcore_kit.ops import UsageCollector
+
+        assert isinstance(ext_data["usage_collector"], UsageCollector)
 
     def test_custom_buckets(self) -> None:
         buckets = [0.01, 0.05, 0.1, 0.5, 1.0]
@@ -131,7 +135,7 @@ class TestMetricsEnabled:
         )
         ext_data = _setup(app)
         collector = ext_data["metrics_collector"]
-        assert collector._buckets == sorted(buckets)
+        assert collector._buckets == tuple(sorted(buckets))
 
 
 # ===========================================================================
@@ -142,14 +146,17 @@ class TestMetricsEnabled:
 class TestLoggingEnabled:
     """When APCORE_LOGGING_ENABLED is True."""
 
-    def test_logging_middleware_created(self) -> None:
+    def test_logging_observer_created(self) -> None:
+        from apcore_kit.core.perception import ErrorHistoryObserver
+        from apcore_kit.ops import LoggingObserver
+
         app = _make_app(APCORE_LOGGING_ENABLED=True)
         ext_data = _setup(app)
-        mws = ext_data["observability_middlewares"]
-        assert len(mws) == 2  # logging + error_history
-        from apcore.observability.context_logger import ObsLoggingMiddleware
-
-        assert isinstance(mws[0], ObsLoggingMiddleware)
+        observers = ext_data["outcome_observers"]
+        # logging + error_history
+        assert len(observers) == 2
+        assert isinstance(observers[0], LoggingObserver)
+        assert isinstance(observers[1], ErrorHistoryObserver)
 
 
 # ===========================================================================
@@ -160,34 +167,34 @@ class TestLoggingEnabled:
 class TestAllEnabled:
     """When tracing, metrics, and logging are all enabled."""
 
-    def test_all_middlewares(self) -> None:
+    def test_all_observers(self) -> None:
         app = _make_app(
             APCORE_TRACING_ENABLED=True,
             APCORE_METRICS_ENABLED=True,
             APCORE_LOGGING_ENABLED=True,
         )
         ext_data = _setup(app)
-        mws = ext_data["observability_middlewares"]
-        # tracing + metrics + logging + error_history + usage = 5
-        assert len(mws) == 5
+        observers = ext_data["outcome_observers"]
+        # metrics + logging + error_history + usage (tracing is retired)
+        assert len(observers) == 4
 
     def test_correct_types(self) -> None:
+        from apcore_kit.core.perception import ErrorHistoryObserver
+        from apcore_kit.ops import LoggingObserver, MetricsObserver, UsageObserver
+
         app = _make_app(
             APCORE_TRACING_ENABLED=True,
             APCORE_METRICS_ENABLED=True,
             APCORE_LOGGING_ENABLED=True,
         )
         ext_data = _setup(app)
-        mws = ext_data["observability_middlewares"]
+        observers = ext_data["outcome_observers"]
 
-        from apcore.observability.tracing import TracingMiddleware
-        from apcore.observability.metrics import MetricsMiddleware
-        from apcore.observability.context_logger import ObsLoggingMiddleware
-
-        types = {type(mw) for mw in mws}
-        assert TracingMiddleware in types
-        assert MetricsMiddleware in types
-        assert ObsLoggingMiddleware in types
+        types = {type(obs) for obs in observers}
+        assert MetricsObserver in types
+        assert LoggingObserver in types
+        assert ErrorHistoryObserver in types
+        assert UsageObserver in types
 
     def test_metrics_collector_present(self) -> None:
         app = _make_app(
@@ -197,3 +204,33 @@ class TestAllEnabled:
         )
         ext_data = _setup(app)
         assert ext_data["metrics_collector"] is not None
+
+
+# ===========================================================================
+# Threshold alerts (PlatformNotify replacement)
+# ===========================================================================
+
+
+class TestThresholdAlerts:
+    """ThresholdAlertObserver replaces PlatformNotifyMiddleware."""
+
+    def test_threshold_observer_created_with_events_and_metrics(self) -> None:
+        from apcore_kit.core.perception import ThresholdAlertObserver
+        from apcore_kit.runtime import EventEmitter
+
+        app = _make_app(
+            APCORE_METRICS_ENABLED=True,
+            APCORE_SYS_MODULES_EVENTS_ENABLED=True,
+        )
+        ext_data = _setup(app)
+        assert isinstance(ext_data["event_emitter"], EventEmitter)
+        observers = ext_data["outcome_observers"]
+        assert any(isinstance(obs, ThresholdAlertObserver) for obs in observers)
+
+    def test_no_threshold_observer_without_metrics(self) -> None:
+        from apcore_kit.core.perception import ThresholdAlertObserver
+
+        app = _make_app(APCORE_SYS_MODULES_EVENTS_ENABLED=True)
+        ext_data = _setup(app)
+        observers = ext_data["outcome_observers"]
+        assert not any(isinstance(obs, ThresholdAlertObserver) for obs in observers)

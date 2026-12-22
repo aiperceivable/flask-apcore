@@ -264,8 +264,8 @@ class NativeFlaskScanner(BaseScanner):
             Enriched schema dict.
         """
         try:
-            from apcore_toolkit import enrich_schema_descriptions
-            from apcore import parse_docstring
+            from apcore_kit.core.decorator import parse_docstring
+            from apcore_kit.toolkit import enrich_schema_descriptions
 
             _, _, param_descriptions = parse_docstring(view_func)
             if param_descriptions:

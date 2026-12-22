@@ -30,7 +30,7 @@ def get_writer(output_format: str | None = None):
 
         return YAMLWriter()
     elif output_format == "python":
-        from apcore_toolkit import PythonWriter
+        from flask_apcore.output.python_writer import PythonWriter
 
         return PythonWriter()
     else:

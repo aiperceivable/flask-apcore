@@ -1,3 +1,10 @@
+> **Historical document:** This plan predates the APCore 0.35 / APCore Kit 0.3
+> unified SDK migration. Package names such as `apcore`, `apcore-toolkit`,
+> `apcore-mcp`, and `apcore-cli`, and APIs such as `ExtensionManager`,
+> `Middleware`, `TracingMiddleware`, and the split observability middleware,
+> are retained here as a historical record. See `README.md`, `CHANGELOG.md`,
+> and `docs/flask-apcore/tech-design.md` for the current architecture.
+
 # Explorer Simplification & Try-it Feature Design
 
 Date: 2026-02-24

@@ -12,5 +12,6 @@ services:
       # - APCORE_SERVE_EXPLORER=true
       # - APCORE_SERVE_ALLOW_EXECUTE=true
       # - APCORE_SERVE_APPROVAL=elicit
-      # - APCORE_SERVE_OUTPUT_FORMATTER=apcore_toolkit.to_markdown
+      # - APCORE_SERVE_OUTPUT_FORMATTER=apcore_kit.toolkit.to_markdown
       # - APCORE_SERVE_JWT_SECRET=change-me-in-production
+      # - APCORE_ACL_PATH=/app/acl.yaml

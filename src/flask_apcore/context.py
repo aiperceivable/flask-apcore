@@ -59,8 +59,8 @@ class FlaskContextFactory:
             apcore Context with Identity derived from request if available,
             and trace_parent from W3C traceparent header if present.
         """
-        from apcore import Context
-        from apcore.trace_context import TraceContext
+        from apcore_kit.core import Context
+        from apcore_kit.core.trace_context import TraceContext
 
         if request is None:
             identity = self._anonymous_identity()
@@ -92,7 +92,7 @@ class FlaskContextFactory:
         Returns:
             apcore Identity with user info, or anonymous identity.
         """
-        from apcore import Identity
+        from apcore_kit.core import Identity
 
         # 1. Check flask-login
         if FLASK_LOGIN_AVAILABLE:
@@ -133,7 +133,7 @@ class FlaskContextFactory:
 
     def _anonymous_identity(self) -> Any:
         """Create an anonymous apcore Identity."""
-        from apcore import Identity
+        from apcore_kit.core import Identity
 
         return Identity(id="anonymous", type="anonymous")
 

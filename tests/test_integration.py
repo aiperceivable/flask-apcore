@@ -219,14 +219,14 @@ class TestScanToYAML:
 
 
 # ---------------------------------------------------------------------------
-# TestObservabilityIntegration: tracing middleware in executor
+# TestObservabilityIntegration: Step 11 OutcomeObservers in executor
 # ---------------------------------------------------------------------------
 
 
 class TestObservabilityIntegration:
-    """Observability middleware is properly wired into the Executor."""
+    """Observability OutcomeObservers are properly wired into the Executor."""
 
-    def test_tracing_middleware_in_executor(self, tmp_path):
+    def test_tracing_retired_but_error_history_wired(self, tmp_path):
         app = Flask(__name__)
         app.config["APCORE_MODULE_DIR"] = str(tmp_path)
         app.config["APCORE_AUTO_DISCOVER"] = False
@@ -242,18 +242,17 @@ class TestObservabilityIntegration:
             runner = app.test_cli_runner()
             runner.invoke(args=["apcore", "scan"])
 
-            # Get executor (lazily creates with tracing middleware)
             from flask_apcore.registry import get_executor
 
             executor = get_executor(app)
 
-            # Verify tracing middleware is included
-            from apcore.observability.tracing import TracingMiddleware
+            # Tracing middleware is retired; ErrorHistoryObserver remains.
+            from apcore_kit.core.perception import ErrorHistoryObserver
 
-            mw_types = [type(mw) for mw in executor.middlewares]
-            assert TracingMiddleware in mw_types
+            observer_types = [type(obs) for obs in executor._governed_config.outcome_observers]
+            assert ErrorHistoryObserver in observer_types
 
-    def test_metrics_middleware_in_executor(self, tmp_path):
+    def test_metrics_observer_in_executor(self, tmp_path):
         app = Flask(__name__)
         app.config["APCORE_MODULE_DIR"] = str(tmp_path)
         app.config["APCORE_AUTO_DISCOVER"] = False
@@ -271,12 +270,12 @@ class TestObservabilityIntegration:
 
             executor = get_executor(app)
 
-            from apcore.observability.metrics import MetricsMiddleware
+            from apcore_kit.ops import MetricsObserver
 
-            mw_types = [type(mw) for mw in executor.middlewares]
-            assert MetricsMiddleware in mw_types
+            observer_types = [type(obs) for obs in executor._governed_config.outcome_observers]
+            assert MetricsObserver in observer_types
 
-    def test_all_observability_middlewares(self, tmp_path):
+    def test_all_observability_observers(self, tmp_path):
         app = Flask(__name__)
         app.config["APCORE_MODULE_DIR"] = str(tmp_path)
         app.config["APCORE_AUTO_DISCOVER"] = False
@@ -297,8 +296,8 @@ class TestObservabilityIntegration:
 
             executor = get_executor(app)
 
-            # Should have all 3 observability middlewares
-            assert len(executor.middlewares) >= 3
+            # metrics + logging + error_history + usage (tracing retired)
+            assert len(executor._governed_config.outcome_observers) >= 4
 
     def test_metrics_collector_in_ext_data(self, tmp_path):
         app = Flask(__name__)
@@ -308,7 +307,7 @@ class TestObservabilityIntegration:
 
         Apcore(app)
 
-        from apcore.observability.metrics import MetricsCollector
+        from apcore_kit.ops import MetricsCollector
 
         mc = app.extensions["apcore"]["metrics_collector"]
         assert isinstance(mc, MetricsCollector)

@@ -7,13 +7,15 @@ This follows Flask's multi-app pattern and enables:
 - Clean teardown between test cases
 - No global mutable state
 
-Adapted from django-apcore's registry.py:
-- get_registry() reads from app.extensions instead of a global _registry
-- get_executor() lazily creates Executor per-app instead of a global _executor
-- get_context_factory() resolves per-app instead of a global _context_factory
-
-get_executor() merges user middlewares with observability middlewares
-from setup_observability().
+Adapted to APCore 0.35 / APCore Kit 0.3:
+- Executor governance is wired through constructor arguments
+  (``ACLAuthorizer`` + explicit audit opt-out for local Flask routes).
+- Legacy middleware is retired; ``APCORE_MIDDLEWARES`` dotted paths are
+  resolved as Step 11 ``OutcomeObserver`` instances.
+- A local ungoverned executor uses ``local_zero_config=True`` and
+  ``audit_disabled=True``. When an ACL is configured the executor is governed
+  with ``ACLAuthorizer`` and an explicit ``audit_disabled=True`` opt-out
+  (Flask hosts can supply their own audit sink via a future extension).
 """
 
 from __future__ import annotations
@@ -28,6 +30,8 @@ if TYPE_CHECKING:
     from flask import Flask
 
 logger = logging.getLogger("flask_apcore")
+
+_RETIRED_CONFIG_KEYS = ("pipeline", "mcp.pipeline", "middleware", "mcp.middleware")
 
 
 def get_registry(app: Flask | None = None) -> Any:
@@ -54,13 +58,13 @@ def get_registry(app: Flask | None = None) -> Any:
 
 
 def get_executor(app: Flask | None = None) -> Any:
-    """Return the apcore Executor for the current Flask app.
+    """Return the governed apcore Executor for the current Flask app.
 
     Lazily created on first call. Configured from APCORE_MIDDLEWARES,
     APCORE_ACL_PATH, APCORE_EXECUTOR_CONFIG, and observability settings.
 
-    User middlewares (from APCORE_MIDDLEWARES) are applied first, followed
-    by observability middlewares (tracing, metrics, logging).
+    Step 11 OutcomeObservers from APCORE_MIDDLEWARES are applied first,
+    followed by observability observers (metrics, logging, error history, usage).
 
     Args:
         app: Flask app instance, or None to use current_app.
@@ -78,32 +82,63 @@ def get_executor(app: Flask | None = None) -> Any:
         raise RuntimeError("flask-apcore not initialized. " "Call Apcore(app) or apcore.init_app(app) first.")
 
     if ext_data["executor"] is None:
-        registry = ext_data["registry"]
-        settings = ext_data["settings"]
-
-        user_middlewares = _resolve_middlewares(settings.middlewares)
-        obs_middlewares = ext_data.get("observability_middlewares", [])
-        all_middlewares = user_middlewares + obs_middlewares
-
-        acl = _resolve_acl(settings.acl_path)
-        config = _resolve_config(settings.executor_config)
-
-        from apcore import Executor
-
-        ext_data["executor"] = Executor(
-            registry,
-            middlewares=all_middlewares,
-            acl=acl,
-            config=config,
-        )
-        logger.debug(
-            "Created apcore.Executor with %d middlewares " "(%d user + %d observability)",
-            len(all_middlewares),
-            len(user_middlewares),
-            len(obs_middlewares),
-        )
-
+        ext_data["executor"] = build_executor(ext_data)
     return ext_data["executor"]
+
+
+def build_executor(ext_data: dict[str, Any]) -> Any:
+    """Build a governed APCore 0.35 Executor from app extension data.
+
+    Args:
+        ext_data: The app.extensions["apcore"] mapping containing registry,
+            settings, and resolved outcome_observers.
+
+    Returns:
+        A configured Core Executor instance.
+    """
+    registry = ext_data["registry"]
+    settings = ext_data["settings"]
+
+    user_observers = resolve_user_observers(settings)
+    obs_observers = list(ext_data.get("outcome_observers", []))
+    all_observers = user_observers + obs_observers
+
+    acl = _resolve_acl(settings.acl_path)
+    authorizer = None
+    local_zero_config = True
+    if acl is not None:
+        from apcore_kit.config import ACLAuthorizer
+
+        authorizer = ACLAuthorizer(acl)
+        local_zero_config = False
+
+    executor_settings = resolve_executor_settings(settings.executor_config)
+
+    from apcore_kit.core import Executor
+
+    kwargs: dict[str, Any] = {
+        "authorizer": authorizer,
+        "local_zero_config": local_zero_config,
+        "audit_disabled": True,
+        "outcome_observers": all_observers,
+    }
+    if executor_settings is not None:
+        kwargs["settings"] = executor_settings
+
+    executor = Executor(registry, **kwargs)
+    logger.debug(
+        "Created apcore.Executor (governed=%s) with %d outcome observers (%d user + %d observability)",
+        authorizer is not None,
+        len(all_observers),
+        len(user_observers),
+        len(obs_observers),
+    )
+    return executor
+
+
+def resolve_user_observers(settings: Any) -> list[Any]:
+    """Instantiate user-configured Step 11 OutcomeObservers from settings."""
+    return _resolve_observers(settings.middlewares)
 
 
 def get_context_factory(app: Flask | None = None) -> Any:
@@ -139,30 +174,44 @@ def get_context_factory(app: Flask | None = None) -> Any:
     return FlaskContextFactory()
 
 
-# --- Private helpers (adapted from django-apcore registry.py) ---
+# --- Private helpers --------------------------------------------------------
 
 
-def _resolve_middlewares(paths: list[str]) -> list[Any]:
-    """Import and instantiate middleware classes from dotted paths.
+def _resolve_observers(paths: list[str]) -> list[Any]:
+    """Import and instantiate Step 11 OutcomeObserver instances from dotted paths.
+
+    Legacy APCore Middleware classes were removed in 0.35. Each configured path
+    must point to a class whose instances expose ``observe(redacted_outcome)``.
 
     Args:
         paths: List of dotted path strings
-            (e.g., 'myapp.middleware.LoggingMiddleware').
+            (e.g., 'myapp.observers.AuditObserver').
 
     Returns:
-        List of instantiated middleware objects.
+        List of instantiated observer objects.
     """
-    middlewares = []
+    observers = []
     for path in paths:
+        if "." not in path:
+            raise ValueError(
+                f"APCORE_MIDDLEWARES entry {path!r} must be a dotted path to an OutcomeObserver class."
+            )
         module_path, class_name = path.rsplit(".", 1)
         mod = importlib.import_module(module_path)
         cls = getattr(mod, class_name)
-        middlewares.append(cls())
-    return middlewares
+        observer = cls()
+        if not callable(getattr(observer, "observe", None)):
+            raise ValueError(
+                f"APCORE_MIDDLEWARES entry {path!r} is not a Step 11 OutcomeObserver. "
+                "Legacy Middleware was removed in APCore 0.35; provide a class implementing "
+                "observe(redacted_outcome)."
+            )
+        observers.append(observer)
+    return observers
 
 
 def _resolve_acl(path: str | None) -> Any:
-    """Load ACL from a YAML file path.
+    """Load an ACL from a YAML file path.
 
     Args:
         path: File path to ACL YAML, or None.
@@ -172,22 +221,55 @@ def _resolve_acl(path: str | None) -> Any:
     """
     if path is None:
         return None
-    from apcore import ACL
+    from apcore_kit.config import ACL
 
     return ACL.load(path)
 
 
-def _resolve_config(data: dict[str, Any] | None) -> Any:
-    """Create an Executor Config from a dict.
+def resolve_authorizer(settings: Any) -> Any:
+    """Build the official ACLAuthorizer from ``settings.acl_path``, if configured."""
+    acl = _resolve_acl(getattr(settings, "acl_path", None))
+    if acl is None:
+        return None
+    from apcore_kit.config import ACLAuthorizer
+
+    return ACLAuthorizer(acl)
+
+
+def _contains_key(data: dict[str, Any], dotted: str) -> bool:
+    """Return True if *dotted* is declared either nested or as a literal key."""
+    if dotted in data:
+        return True
+    current: Any = data
+    for segment in dotted.split("."):
+        if not isinstance(current, dict) or segment not in current:
+            return False
+        current = current[segment]
+    return True
+
+
+def resolve_executor_settings(data: dict[str, Any] | None) -> Any:
+    """Compile APCORE_EXECUTOR_CONFIG into Core ExecutorSettings.
 
     Args:
         data: Config dict, or None.
 
     Returns:
-        Config instance or None.
+        ExecutorSettings instance or None.
     """
     if data is None:
         return None
-    from apcore import Config
+    for retired in _RETIRED_CONFIG_KEYS:
+        if _contains_key(data, retired):
+            from apcore_kit.core import InvalidInputError
 
-    return Config(data=data)
+            raise InvalidInputError(
+                code="CONFIG_INVALID",
+                message=(
+                    f"Retired configuration key '{retired}' is not supported in APCore 0.35. "
+                    "Use typed execution extensions instead."
+                ),
+            )
+    from apcore_kit.config import Config, compile_executor_settings
+
+    return compile_executor_settings(Config(data=data))

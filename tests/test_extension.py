@@ -46,9 +46,9 @@ class TestDirectInit:
         assert "registry" in ext_data
         assert "executor" in ext_data
         assert "settings" in ext_data
-        assert "extension_manager" in ext_data
-        assert "observability_middlewares" in ext_data
+        assert "outcome_observers" in ext_data
         assert "metrics_collector" in ext_data
+        assert "extension_manager" not in ext_data
 
     def test_executor_is_none_initially(self, tmp_path) -> None:
         from flask_apcore import Apcore
@@ -98,7 +98,7 @@ class TestRegistryCreation:
 
     def test_registry_created(self, tmp_path) -> None:
         from flask_apcore import Apcore
-        from apcore import Registry
+        from apcore_kit.core import Registry
 
         app = _make_app(tmp_path)
         Apcore(app)
@@ -117,21 +117,20 @@ class TestRegistryCreation:
 
 
 # ===========================================================================
-# ExtensionManager creation
+# ExtensionManager removed in APCore 0.35
 # ===========================================================================
 
 
-class TestExtensionManager:
-    """ExtensionManager is created during init_app."""
+class TestExtensionManagerRemoved:
+    """ExtensionManager was removed in APCore 0.35 and is not stored."""
 
-    def test_extension_manager_created(self, tmp_path) -> None:
+    def test_extension_manager_absent(self, tmp_path) -> None:
         from flask_apcore import Apcore
-        from apcore import ExtensionManager
 
         app = _make_app(tmp_path)
         Apcore(app)
-        ext_mgr = app.extensions["apcore"]["extension_manager"]
-        assert isinstance(ext_mgr, ExtensionManager)
+        assert "extension_manager" not in app.extensions["apcore"]
+        assert not hasattr(Apcore, "extension_manager")
 
 
 # ===========================================================================
@@ -179,14 +178,14 @@ class TestAutoDiscoverDisabled:
 class TestObservabilitySetup:
     """Observability is set up during init_app."""
 
-    def test_observability_middlewares_empty_by_default(self, tmp_path) -> None:
+    def test_observability_observers_empty_by_default(self, tmp_path) -> None:
         from flask_apcore import Apcore
 
         app = _make_app(tmp_path)
         Apcore(app)
-        assert app.extensions["apcore"]["observability_middlewares"] == []
+        assert app.extensions["apcore"]["outcome_observers"] == []
 
-    def test_observability_middlewares_populated_when_enabled(self, tmp_path) -> None:
+    def test_observability_observers_populated_when_enabled(self, tmp_path) -> None:
         from flask_apcore import Apcore
 
         app = _make_app(
@@ -196,16 +195,16 @@ class TestObservabilitySetup:
             APCORE_LOGGING_ENABLED=True,
         )
         Apcore(app)
-        mws = app.extensions["apcore"]["observability_middlewares"]
-        # 3 base (tracing, metrics, logging) + 1 error_history + 1 usage = 5
-        assert len(mws) == 5
+        observers = app.extensions["apcore"]["outcome_observers"]
+        # metrics + logging + error_history + usage (tracing is retired)
+        assert len(observers) == 4
 
     def test_metrics_collector_populated_when_enabled(self, tmp_path) -> None:
         from flask_apcore import Apcore
 
         app = _make_app(tmp_path, APCORE_METRICS_ENABLED=True)
         Apcore(app)
-        from apcore.observability.metrics import MetricsCollector
+        from apcore_kit.ops import MetricsCollector
 
         assert isinstance(app.extensions["apcore"]["metrics_collector"], MetricsCollector)
 
@@ -229,7 +228,7 @@ class TestConvenienceMethods:
 
     def test_get_executor(self, tmp_path) -> None:
         from flask_apcore import Apcore
-        from apcore import Executor
+        from apcore_kit.core import Executor
 
         app = _make_app(tmp_path)
         apcore_ext = Apcore(app)
@@ -237,7 +236,10 @@ class TestConvenienceMethods:
             executor = apcore_ext.get_executor()
         assert isinstance(executor, Executor)
 
-    def test_get_executor_includes_obs_middlewares(self, tmp_path) -> None:
+    def test_get_executor_includes_obs_observers(self, tmp_path) -> None:
+        from apcore_kit.core.perception import ErrorHistoryObserver
+        from apcore_kit.ops import MetricsObserver, UsageObserver
+
         from flask_apcore import Apcore
 
         app = _make_app(
@@ -248,8 +250,12 @@ class TestConvenienceMethods:
         apcore_ext = Apcore(app)
         with app.app_context():
             executor = apcore_ext.get_executor()
-        # Should include tracing + metrics middlewares
-        assert len(executor.middlewares) >= 2
+        observers = executor._governed_config.outcome_observers
+        assert len(observers) >= 3
+        observer_types = {type(obs) for obs in observers}
+        assert MetricsObserver in observer_types
+        assert ErrorHistoryObserver in observer_types
+        assert UsageObserver in observer_types
 
 
 # ===========================================================================
@@ -261,7 +267,7 @@ class TestFlattenPreservesResources:
     """Re-registering a flattened module must keep its metadata and resources."""
 
     def test_resources_survive_pydantic_flattening(self, tmp_path) -> None:
-        from apcore import FunctionModule, ModuleExample
+        from apcore_kit.core import FunctionModule, ModuleExample
         from pydantic import BaseModel
 
         from flask_apcore import Apcore
@@ -301,3 +307,84 @@ class TestFlattenPreservesResources:
         assert module.metadata == {"source": "binding"}
         assert module.display == {"alias": "create-item"}
         assert module.examples == [ModuleExample(title="demo", inputs={"title": "x"})]
+
+
+# ===========================================================================
+# System modules (apcore_kit.ops.register_sys_modules)
+# ===========================================================================
+
+
+class TestSystemModules:
+    """APCore Kit ops system modules register when enabled."""
+
+    def test_sys_modules_registered(self, tmp_path) -> None:
+        from flask_apcore import Apcore
+
+        app = _make_app(tmp_path, APCORE_SYS_MODULES_ENABLED=True)
+        Apcore(app)
+        ext_data = app.extensions["apcore"]
+        registry = ext_data["registry"]
+        module_ids = registry.module_ids
+        assert "system.health.module" in module_ids
+        assert "system.manifest.full" in module_ids
+        assert len(ext_data["sys_module_ids"]) >= 5
+
+    def test_sys_modules_disabled_by_default(self, tmp_path) -> None:
+        from flask_apcore import Apcore
+
+        app = _make_app(tmp_path)
+        Apcore(app)
+        assert app.extensions["apcore"]["registry"].count == 0
+
+    def test_sys_modules_share_usage_collector_and_authorizer(self, tmp_path) -> None:
+        from unittest import mock
+
+        from flask_apcore import Apcore
+
+        acl_path = tmp_path / "acl.yaml"
+        acl_path.write_text(
+            "default_effect: allow\n"
+            "rules:\n"
+            "  - description: Allow all\n"
+            "    callers: [\"*\"]\n"
+            "    targets: [\"*\"]\n"
+            "    effect: allow\n"
+        )
+        app = _make_app(
+            tmp_path,
+            APCORE_SYS_MODULES_ENABLED=True,
+            APCORE_METRICS_ENABLED=True,
+            APCORE_ACL_PATH=str(acl_path),
+        )
+        from apcore_kit.ops import register_sys_modules as real_register
+
+        with mock.patch("apcore_kit.ops.register_sys_modules", wraps=real_register) as spy:
+            Apcore(app)
+            assert spy.call_args is not None
+            kwargs = spy.call_args.kwargs
+            ext_data = app.extensions["apcore"]
+            assert kwargs["usage_collector"] is ext_data["usage_collector"]
+            assert kwargs["authorizer"] is not None
+
+    def test_system_usage_observes_calls(self, tmp_path) -> None:
+        from apcore_kit.core.decorator import module
+
+        from flask_apcore import Apcore
+
+        app = _make_app(tmp_path, APCORE_SYS_MODULES_ENABLED=True, APCORE_METRICS_ENABLED=True)
+        Apcore(app)
+        ext_data = app.extensions["apcore"]
+        registry = ext_data["registry"]
+
+        @module(id="test.echo", registry=registry)
+        def echo(value: str = "ok") -> dict:
+            return {"value": value}
+
+        executor = ext_data["executor"]
+        if executor is None:
+            from flask_apcore.registry import build_executor
+
+            executor = build_executor(ext_data)
+        assert executor.call("test.echo", {"value": "hello"}) == {"value": "hello"}
+        summary = executor.call("system.usage.summary", {"period": "24h"})
+        assert summary["total_calls"] >= 1

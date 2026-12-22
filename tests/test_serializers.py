@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from apcore import ModuleAnnotations
+from apcore_kit.core import ModuleAnnotations
 
 from flask_apcore.scanners.base import ScannedModule
 

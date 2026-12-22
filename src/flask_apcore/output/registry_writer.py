@@ -4,7 +4,7 @@ Converts ScannedModule instances into apcore FunctionModule instances
 and registers them directly into an apcore Registry. This is the default
 output mode (no file I/O needed).
 
-Uses apcore-toolkit's flatten_pydantic_params and resolve_target utilities.
+Uses apcore_kit.toolkit's flatten_pydantic_params and resolve_target utilities.
 """
 
 from __future__ import annotations
@@ -12,12 +12,10 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from apcore_toolkit import flatten_pydantic_params, resolve_target
-from apcore_toolkit.output.types import WriteResult
-from apcore_toolkit.serializers import annotations_to_dict
+from apcore_kit.toolkit import WriteResult, annotations_to_dict, flatten_pydantic_params, resolve_target
 
 if TYPE_CHECKING:
-    from apcore import Registry
+    from apcore_kit.core import Registry
 
     from flask_apcore.scanners.base import ScannedModule
 
@@ -69,7 +67,7 @@ class RegistryWriter:
         Returns:
             A FunctionModule instance ready for registry insertion.
         """
-        from apcore import FunctionModule
+        from apcore_kit.core import FunctionModule
 
         func = flatten_pydantic_params(resolve_target(mod.target))
 

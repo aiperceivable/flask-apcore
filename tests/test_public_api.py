@@ -20,25 +20,27 @@ class TestExportsExist:
         "__version__",
         "module",
         "ACL",
+        "ACLRule",
+        "ACLAuthorizer",
         "Config",
         "Context",
         "Executor",
         "Identity",
-        "Middleware",
         "ModuleAnnotations",
         "ModuleDescriptor",
         "Registry",
-        # Approval system (0.7.0+)
+        # Approval system
         "ApprovalHandler",
-        "AutoApproveHandler",
-        "AlwaysDenyHandler",
-        # Cancellation (0.8.0+)
+        "InMemoryApprovalHandler",
+        "ApprovalRequest",
+        "ApprovalResult",
+        # Cancellation
         "CancelToken",
-        # Events (0.11.0+)
+        # Events
         "EventEmitter",
         "EventSubscriber",
         "ApCoreEvent",
-        # Preflight (0.9.0+)
+        # Preflight
         "PreflightResult",
         # Module types
         "FunctionModule",
@@ -49,7 +51,7 @@ class TestExportsExist:
         "ACLDeniedError",
         "SchemaValidationError",
         "InvalidInputError",
-        # System modules (0.11.0+)
+        # System modules
         "register_sys_modules",
     ]
 
@@ -66,6 +68,10 @@ class TestExportsExist:
         for name in flask_apcore.__all__:
             assert name in self.EXPECTED_EXPORTS, f"Unexpected export: {name}"
 
+    @pytest.mark.parametrize("name", ["Middleware", "AutoApproveHandler", "AlwaysDenyHandler", "ExtensionManager"])
+    def test_removed_symbols_not_exported(self, name):
+        assert not hasattr(flask_apcore, name)
+
 
 # ---------------------------------------------------------------------------
 # Version
@@ -80,12 +86,12 @@ class TestVersion:
 
 
 # ---------------------------------------------------------------------------
-# Re-exported types are the actual apcore classes
+# Re-exported types are the actual APCore / Kit classes
 # ---------------------------------------------------------------------------
 
 
 class TestReExportedTypes:
-    """Re-exported types are identical to apcore originals."""
+    """Re-exported types are identical to their APCore Kit originals."""
 
     def test_apcore_class(self):
         from flask_apcore.extension import Apcore as ExtApcore
@@ -93,51 +99,78 @@ class TestReExportedTypes:
         assert flask_apcore.Apcore is ExtApcore
 
     def test_module_decorator(self):
-        import apcore
+        from apcore_kit.core.decorator import module
 
-        assert flask_apcore.module is apcore.module
+        assert flask_apcore.module is module
 
     def test_registry(self):
-        import apcore
+        from apcore_kit.core import Registry
 
-        assert flask_apcore.Registry is apcore.Registry
+        assert flask_apcore.Registry is Registry
 
     def test_executor(self):
-        import apcore
+        from apcore_kit.core import Executor
 
-        assert flask_apcore.Executor is apcore.Executor
+        assert flask_apcore.Executor is Executor
 
     def test_context(self):
-        import apcore
+        from apcore_kit.core import Context
 
-        assert flask_apcore.Context is apcore.Context
+        assert flask_apcore.Context is Context
 
     def test_identity(self):
-        import apcore
+        from apcore_kit.core import Identity
 
-        assert flask_apcore.Identity is apcore.Identity
+        assert flask_apcore.Identity is Identity
 
     def test_acl(self):
-        import apcore
+        from apcore_kit.config import ACL
 
-        assert flask_apcore.ACL is apcore.ACL
+        assert flask_apcore.ACL is ACL
+
+    def test_acl_rule(self):
+        from apcore_kit.config import ACLRule
+
+        assert flask_apcore.ACLRule is ACLRule
+
+    def test_acl_authorizer(self):
+        from apcore_kit.config import ACLAuthorizer
+
+        assert flask_apcore.ACLAuthorizer is ACLAuthorizer
 
     def test_config(self):
-        import apcore
+        from apcore_kit.config import Config
 
-        assert flask_apcore.Config is apcore.Config
+        assert flask_apcore.Config is Config
 
-    def test_middleware(self):
-        import apcore
+    def test_approval_handler(self):
+        from apcore_kit.core import ApprovalHandler
 
-        assert flask_apcore.Middleware is apcore.Middleware
+        assert flask_apcore.ApprovalHandler is ApprovalHandler
+
+    def test_in_memory_approval_handler(self):
+        from apcore_kit.core import InMemoryApprovalHandler
+
+        assert flask_apcore.InMemoryApprovalHandler is InMemoryApprovalHandler
+
+    def test_events(self):
+        from apcore_kit.runtime import ApCoreEvent, EventEmitter, EventSubscriber
+
+        assert flask_apcore.EventEmitter is EventEmitter
+        assert flask_apcore.EventSubscriber is EventSubscriber
+        assert flask_apcore.ApCoreEvent is ApCoreEvent
+
+    def test_register_sys_modules(self):
+        from apcore_kit.ops import register_sys_modules
+
+        assert flask_apcore.register_sys_modules is register_sys_modules
 
     def test_module_annotations(self):
-        import apcore
+        from apcore_kit.core import ModuleAnnotations
 
-        assert flask_apcore.ModuleAnnotations is apcore.ModuleAnnotations
+        assert flask_apcore.ModuleAnnotations is ModuleAnnotations
 
     def test_module_descriptor(self):
-        import apcore
+        from apcore_kit.core import ModuleDescriptor
 
-        assert flask_apcore.ModuleDescriptor is apcore.ModuleDescriptor
+        assert flask_apcore.ModuleDescriptor is ModuleDescriptor

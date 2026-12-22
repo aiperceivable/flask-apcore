@@ -1,3 +1,10 @@
+> **Historical document:** This plan predates the APCore 0.35 / APCore Kit 0.3
+> unified SDK migration. Package names such as `apcore`, `apcore-toolkit`,
+> `apcore-mcp`, and `apcore-cli`, and APIs such as `ExtensionManager`,
+> `Middleware`, `TracingMiddleware`, and the split observability middleware,
+> are retained here as a historical record. See `README.md`, `CHANGELOG.md`,
+> and `docs/flask-apcore/tech-design.md` for the current architecture.
+
 # flask-apcore v0.1.0 Redesign Implementation Plan
 
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.

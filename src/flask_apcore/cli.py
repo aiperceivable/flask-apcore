@@ -129,7 +129,7 @@ def scan_command(source, output, output_dir, dry_run, include, exclude, ai_enhan
     # AI Enhancement (if enabled)
     if ai_enhance or settings.scan_ai_enhance:
         try:
-            from apcore_toolkit import AIEnhancer
+            from apcore_kit.toolkit import AIEnhancer
 
             if AIEnhancer.is_enabled():
                 enhancer = AIEnhancer()
@@ -139,7 +139,7 @@ def scan_command(source, output, output_dir, dry_run, include, exclude, ai_enhan
             else:
                 click.echo("[flask-apcore] AI enhancement skipped (APCORE_AI_ENABLED not set).")
         except ImportError:
-            click.echo("[flask-apcore] AI enhancement not available (apcore-toolkit required).")
+            click.echo("[flask-apcore] AI enhancement not available (apcore-kit[toolkit] required).")
 
     # Report warnings
     all_warnings = []
@@ -271,7 +271,7 @@ def scan_command(source, output, output_dir, dry_run, include, exclude, ai_enhan
     "--output-formatter",
     type=str,
     default=None,
-    help="Dotted path to output formatter function (e.g., 'apcore_toolkit.to_markdown').",
+    help="Dotted path to output formatter function (e.g., 'apcore_kit.toolkit.to_markdown').",
 )
 @click.option(
     "--tags",
@@ -341,9 +341,10 @@ def serve_command(
 ) -> None:
     """Start an MCP server exposing registered apcore modules as tools."""
     app = current_app._get_current_object()
-    settings = app.extensions["apcore"]["settings"]
-    registry = app.extensions["apcore"]["registry"]
-    metrics_collector = app.extensions["apcore"].get("metrics_collector")
+    ext_data = app.extensions["apcore"]
+    settings = ext_data["settings"]
+    registry = ext_data["registry"]
+    metrics_collector = ext_data.get("metrics_collector")
 
     # Resolve with config fallbacks
     transport = transport or settings.serve_transport
@@ -413,10 +414,11 @@ def serve_command(
     authenticator = None
     if jwt_secret is not None:
         try:
-            from apcore_mcp import JWTAuthenticator
+            from apcore_kit.mcp import JWTAuthenticator
         except ImportError:
             raise click.ClickException(
-                "apcore-mcp>=0.23.4 is required for JWT authentication. " "Install with: pip install flask-apcore[mcp]"
+                "apcore-kit[mcp]>=0.3.0 is required for JWT authentication. "
+                "Install with: pip install flask-apcore[mcp]"
             )
         authenticator = JWTAuthenticator(
             jwt_secret,
@@ -452,13 +454,54 @@ def serve_command(
             err=True,
         )
 
-    # Detect if executor is needed
-    use_executor = bool(settings.middlewares or settings.acl_path or settings.executor_config)
+    # APCore 0.35 requires remote-governance-ready BoundEntry for HTTP/SSE.
+    # When ACL + JWT are configured, compile a BoundEntry with a real
+    # fail-closed audit sink so the network MCP surface can serve governed.
+    network_transport = transport in ("streamable-http", "sse")
+    bound_entry = None
+    if network_transport and authenticator is not None and settings.acl_path is not None:
+        try:
+            from apcore_kit.config import ACL, ACLAuthorizer
+            from apcore_kit.core import EntrySpec, InMemoryAuditSink
+            from apcore_kit.core.entry import compile_bound_entry
 
-    if use_executor:
-        registry_or_executor = get_executor(app)
+            from flask_apcore.registry import resolve_executor_settings, resolve_user_observers
+
+            acl = ACL.load(settings.acl_path)
+            executor_settings = resolve_executor_settings(settings.executor_config)
+            observers = resolve_user_observers(settings) + list(ext_data.get("outcome_observers", []))
+            spec = EntrySpec(
+                mode="authorized",
+                remote=True,
+                audit="required",
+            )
+            bound_entry = compile_bound_entry(
+                registry,
+                spec,
+                authorizer=ACLAuthorizer(acl),
+                audit_sink=InMemoryAuditSink(),
+                identity_source=authenticator,
+                outcome_observers=observers,
+                settings_provider=(lambda: executor_settings) if executor_settings is not None else None,
+            )
+        except Exception as exc:
+            raise click.ClickException(f"Cannot assemble governed MCP entry: {exc}")
+
+    if bound_entry is not None:
+        registry_or_executor = bound_entry
     else:
-        registry_or_executor = registry
+        # Detect if executor is needed. Observability outcome observers live
+        # on the Executor, so create one whenever any are configured.
+        use_executor = bool(
+            settings.middlewares
+            or settings.acl_path
+            or settings.executor_config
+            or ext_data.get("outcome_observers")
+        )
+        if use_executor:
+            registry_or_executor = get_executor(app)
+        else:
+            registry_or_executor = registry
 
     click.echo(f"[flask-apcore] Starting MCP server '{name}' via {transport}...")
     click.echo(f"[flask-apcore] {registry.count} modules registered.")
@@ -494,6 +537,9 @@ def serve_command(
 def _resolve_approval_handler(mode: str) -> Any:
     """Resolve an approval mode string to an ApprovalHandler instance.
 
+    APCore 0.35 replaced the old ``AutoApproveHandler`` / ``AlwaysDenyHandler``
+    classes with ``InMemoryApprovalHandler(default_decision=...)``.
+
     Args:
         mode: One of 'off', 'elicit', 'auto-approve', 'always-deny'.
 
@@ -505,23 +551,23 @@ def _resolve_approval_handler(mode: str) -> Any:
 
     if mode == "elicit":
         try:
-            from apcore_mcp import ElicitationApprovalHandler
+            from apcore_kit.mcp import ElicitationApprovalHandler
         except ImportError:
             raise click.ClickException(
-                f"apcore-mcp>=0.23.4 is required for approval mode '{mode}'. "
+                f"apcore-kit[mcp]>=0.3.0 is required for approval mode '{mode}'. "
                 "Install with: pip install flask-apcore[mcp]"
             )
         return ElicitationApprovalHandler()
 
     if mode == "auto-approve":
-        from apcore import AutoApproveHandler
+        from apcore_kit.core import InMemoryApprovalHandler
 
-        return AutoApproveHandler()
+        return InMemoryApprovalHandler(default_decision="approved")
 
     if mode == "always-deny":
-        from apcore import AlwaysDenyHandler
+        from apcore_kit.core import InMemoryApprovalHandler
 
-        return AlwaysDenyHandler()
+        return InMemoryApprovalHandler(default_decision="rejected")
 
     raise click.ClickException(f"Unknown approval mode: '{mode}'.")
 
@@ -529,8 +575,12 @@ def _resolve_approval_handler(mode: str) -> Any:
 def _resolve_output_formatter(path: str | None) -> Any:
     """Resolve a dotted path string to an output formatter callable.
 
+    Uses the toolkit resolver so legacy ``apcore_toolkit.*`` formatter paths
+    are translated to the unified ``apcore_kit.toolkit.*`` namespace.
+
     Args:
-        path: Dotted path to a callable (e.g., 'apcore_toolkit.to_markdown'), or None.
+        path: Dotted path to a callable (e.g., 'apcore_kit.toolkit.to_markdown'),
+            or None.
 
     Returns:
         The callable, or None.
@@ -538,17 +588,14 @@ def _resolve_output_formatter(path: str | None) -> Any:
     if path is None:
         return None
 
-    import importlib
-
-    module_path, _, attr_name = path.rpartition(".")
-    if not module_path:
-        raise click.ClickException(
-            f"Invalid output formatter path: '{path}'. " "Must be a dotted path like 'module.func'."
-        )
     try:
-        mod = importlib.import_module(module_path)
-        return getattr(mod, attr_name)
-    except (ImportError, AttributeError) as e:
+        from apcore_kit.toolkit import resolve_formatter_target
+    except ImportError as e:
+        raise click.ClickException(f"Cannot resolve output formatter '{path}': {e}")
+
+    try:
+        return resolve_formatter_target(path)
+    except (ImportError, AttributeError, ValueError) as e:
         raise click.ClickException(f"Cannot resolve output formatter '{path}': {e}")
 
 
@@ -577,15 +624,16 @@ def _do_serve(
     explorer_project_name: str | None = None,
     explorer_project_url: str | None = None,
 ) -> None:
-    """Delegate to apcore_mcp.serve().
+    """Delegate to apcore_kit.mcp.serve().
 
     Separated for testability (can be mocked in tests).
     """
     try:
-        from apcore_mcp import serve
+        from apcore_kit.mcp import serve
     except ImportError:
         raise click.ClickException(
-            "apcore-mcp is required for 'flask apcore serve'. " "Install with: pip install flask-apcore[mcp]"
+            "apcore-kit[mcp] is required for 'flask apcore serve'. "
+            "Install with: pip install flask-apcore[mcp]"
         )
 
     kwargs: dict[str, Any] = dict(

@@ -5,7 +5,9 @@ BaseScanner and produce lists of ScannedModule instances.
 
 ScannedModule keeps Flask-specific fields (http_method, url_rule) as
 top-level attributes. The toolkit's domain-agnostic ScannedModule stores
-these in metadata instead.
+these in metadata instead, so this Flask dataclass also exposes the
+toolkit-compatible optional fields (suggested_alias, examples, display)
+required by the shared toolkit writers.
 """
 
 from __future__ import annotations
@@ -15,8 +17,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Callable
 
-from apcore import ModuleAnnotations
-from apcore_toolkit import BaseScanner as _ToolkitBaseScanner
+from apcore_kit.core import ModuleAnnotations
+from apcore_kit.toolkit import BaseScanner as _ToolkitBaseScanner
 
 if TYPE_CHECKING:
     from flask import Flask
@@ -41,6 +43,9 @@ class ScannedModule:
         documentation: Full docstring text for rich descriptions.
         metadata: Arbitrary key-value data (e.g., scanner source info).
         warnings: Non-fatal issues encountered during scanning.
+        suggested_alias: Optional scanner-generated alias.
+        examples: Optional module invocation examples.
+        display: Optional display overlay persisted to binding YAML.
     """
 
     module_id: str
@@ -56,6 +61,9 @@ class ScannedModule:
     documentation: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    suggested_alias: str | None = None
+    examples: list[Any] = field(default_factory=list)
+    display: dict[str, Any] | None = None
 
 
 class BaseScanner(ABC):
@@ -123,7 +131,7 @@ class BaseScanner(ABC):
     def infer_annotations_from_method(method: str) -> ModuleAnnotations:
         """Infer behavioral annotations from an HTTP method.
 
-        Delegates to the shared logic in apcore-toolkit. Mapping:
+        Delegates to the shared logic in apcore_kit.toolkit. Mapping:
             GET             -> readonly=True, cacheable=True
             HEAD / OPTIONS  -> readonly=True
             DELETE          -> destructive=True

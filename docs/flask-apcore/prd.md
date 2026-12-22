@@ -13,7 +13,7 @@
 | Created            | 2026-02-20                                                 |
 | Last Updated       | 2026-02-20                                                 |
 | Repository         | /Users/tercel/WorkSpace/aiperceivable/flask-apcore/          |
-| Sister Projects    | apcore-python, apcore-mcp-python, django-apcore            |
+| Sister Projects    | APCore 0.35, APCore Kit 0.3 (`apcore-kit`), django-apcore |
 | Idea Source        | ideas/flask-apcore-idea.md (validated idea)                |
 
 ---
@@ -25,11 +25,18 @@
 | 0.1     | 2026-02-20 | Product Team | Initial idea validation and competitive analysis       |
 | 1.0     | 2026-02-20 | Product Team | Full PRD based on validated idea and clarification Q&A |
 
+> **SDK note (2026-12-21):** This PRD's product requirements are implemented on
+> **APCore 0.35.0 + APCore Kit 0.3.0** (`apcore-kit`). The retired split
+> packages (`apcore-toolkit`, `apcore-mcp`, `apcore-cli`, `apcore-a2a`) are
+> replaced by `apcore-kit` extras; middleware/tracing middleware and
+> `ExtensionManager` are replaced by typed Step 11 `OutcomeObserver`s and
+> constructor-wired governance.
+
 ---
 
 ## 3. Executive Summary
 
-**flask-apcore** is an open-source Python library that brings the apcore (AI-Perceivable Core) protocol to Flask. It enables Flask developers to expose their existing routes and business logic as MCP Servers and OpenAI-compatible Tools through a progressive integration model: from a 3-line zero-config Lite Mode to a full-governance Full Mode with ACL, middleware pipelines, and distributed tracing.
+**flask-apcore** is an open-source Python library that brings the apcore (AI-Perceivable Core) protocol to Flask. It enables Flask developers to expose their existing routes and business logic as MCP Servers and OpenAI-compatible Tools through a progressive integration model: from a 3-line zero-config Lite Mode to a full-governance Full Mode with ACL governance, Step 11 OutcomeObserver observability, and standard host OpenTelemetry tracing.
 
 Flask is the most popular Python web micro-framework with approximately 68,000 GitHub stars and 9 million monthly PyPI downloads, yet its AI/MCP integration space is virtually empty. The strongest existing project (mcp-utils) has only 5 stars and 26,000 downloads. By contrast, FastAPI's fastapi-mcp has captured 11,600 stars and 6.68 million downloads -- proving that framework-specific MCP integration is a high-demand category. Flask's MCP gap is the single largest untapped opportunity in the Python AI integration space.
 
@@ -46,30 +53,30 @@ This is a personal open-source project by a solo developer with no hard deadline
 apcore (AI-Perceivable Core) is a language-agnostic specification for schema-driven, AI-perceivable modules. Its core principle is that every callable interface should be natively understandable by AI agents through mandatory `input_schema`, `output_schema`, and `description` fields. The apcore specification defines:
 
 - **Directory-as-ID convention**: Module identity derived from filesystem structure
-- **10-step Executor pipeline**: Including ACL checks, middleware, schema validation, execution, and observability
-- **ACL system**: Module-to-module permission control
-- **Middleware pipeline**: Onion-model request/response processing independent of the host framework
-- **Observability**: OpenTelemetry-based distributed tracing across module calls
+- **Fixed governed Executor pipeline (APCore 0.35)**: Including two-phase authorization, schema validation, approval, execution, and Step 11 observation
+- **ACL system**: Module-to-module permission control via `apcore_kit.config.ACL` + `ACLAuthorizer`
+- **Typed execution extensions**: AdmissionGuard, ResourceFactory, UnitOfWorkFactory, Authorizer, ApprovalHandler, AuditSink, and OutcomeObserver replace the retired middleware chain
+- **Observability**: Metrics, logging, error history, usage, and threshold alerts via `OutcomeObserver`s; hosts use standard OpenTelemetry for tracing
 
-### 4.2 What Is apcore-python?
+### 4.2 What Is APCore / APCore Kit?
 
-apcore-python (v0.3.0) is the Python SDK implementing the apcore specification. It provides:
+APCore 0.35 is the Python Core SDK implementing the apcore specification; APCore Kit 0.3 (`apcore-kit`) packages it as a unified SDK re-exported from `apcore_kit.core` alongside host layers (`config`, `runtime`, `ops`, `toolkit`, `app`) and surfaces (`mcp`, `a2a`, `cli`). It provides:
 
 - **Module base class** and **@module decorator** for defining AI-perceivable functions
 - **FunctionModule** for wrapping existing functions
 - **YAML BindingLoader** for external, zero-code module definitions
 - **Registry** with auto-discovery and manual registration
 - **Executor** implementing the full 10-step pipeline
-- **ACL, middleware, and schema validation** as first-class concerns
+- **ACL, approval, audit, and schema validation** as first-class concerns
 
-### 4.3 What Is apcore-mcp-python?
+### 4.3 What Is the APCore Kit MCP surface?
 
-apcore-mcp-python is the bridge library that converts any apcore Registry into:
+The `apcore-kit[mcp]` extra converts any apcore Registry into:
 
 - **MCP Server** (stdio / streamable-http) via `serve(registry)`
 - **OpenAI-compatible Tools** via `to_openai_tools(registry)`
 
-It is a zero-intrusion library -- it reads from an apcore Registry without modifying the original modules. This is the same output layer used by django-apcore.
+It is a zero-intrusion layer -- it reads from an apcore Registry without modifying the original modules. The retired standalone `apcore-mcp` distribution is replaced by `apcore_kit.mcp`.
 
 ### 4.4 What Is flask-apcore?
 
@@ -79,7 +86,7 @@ flask-apcore is the Flask implementation layer that:
 2. Offers a **triple-path integration model**: Blueprint scanning (Lite Mode), @module decorator (Full Mode), and YAML binding (zero-code)
 3. Includes **multi-framework scanner support**: native Flask routes, flask-smorest, and flask-restx
 4. Exposes **Click CLI commands** (`flask apcore scan`, `flask apcore serve`) for the zero-intrusion workflow
-5. Delegates MCP/OpenAI output to apcore-mcp-python (optional dependency)
+5. Delegates MCP/OpenAI output to `apcore_kit.mcp` (optional `apcore-kit[mcp]` extra)
 6. Handles the **WSGI/async split**: Flask app stays synchronous WSGI, MCP Server runs on an independent asyncio event loop
 
 ### 4.5 Why Now?
@@ -88,7 +95,7 @@ flask-apcore is the Flask implementation layer that:
 - **Flask's MCP gap is the largest in Python**: ~9M monthly downloads, ~68K stars, yet the best MCP project has 5 stars and 26K downloads. The gap dwarfs even Django's pre-django-mcp-server era.
 - **fastapi-mcp proves the model**: 11,600 stars, 6.68M downloads proves framework-specific MCP integration is a high-demand category. Flask developers deserve the same experience.
 - **Competitive window is 6-12 months**: No serious Flask MCP project exists. This window will close as the ecosystem matures.
-- **apcore ecosystem is reaching critical mass**: With apcore-python at v0.3.0, apcore-mcp-python shipped, and django-apcore in development, Flask is the natural next framework to support. The "apcore covers all major Python frameworks" narrative requires Flask coverage.
+- **apcore ecosystem is reaching critical mass**: With APCore 0.35 and APCore Kit 0.3 shipped, and django-apcore in development, Flask is the natural next framework to support. The "apcore covers all major Python frameworks" narrative requires Flask coverage.
 
 ---
 
@@ -178,7 +185,7 @@ The SOM accounts for realistic adoption constraints.
 **"Simple to start, deep when needed."**
 
 - **Lite Mode (3 lines)**: `Apcore(app)` + `flask apcore serve` -- scan all Blueprints, expose as MCP tools. Competes head-to-head with fastapi-mcp's developer experience.
-- **Full Mode (progressive)**: Add @module decorators for precise control, ACL for permissions, middleware for cross-cutting concerns, OpenTelemetry for tracing. Unlocks enterprise-grade AI module governance.
+- **Full Mode (progressive)**: Add @module decorators for precise control, ACL for permissions, typed OutcomeObservers/extensions for cross-cutting concerns, and host OpenTelemetry for tracing. Unlocks enterprise-grade AI module governance.
 
 ### 6.2 Key Differentiators
 
@@ -189,8 +196,8 @@ The SOM accounts for realistic adoption constraints.
 | Schema inference | Pydantic only | None | None | Multi-backend (marshmallow, Pydantic, type hints, YAML) |
 | Multi-protocol output | MCP only | MCP only | MCP only | MCP + OpenAI Tools + HTTP + CLI |
 | ACL system | No | No | No | Yes (module-to-module permissions) |
-| Middleware pipeline | No (uses FastAPI's) | No | No | Yes (onion model, independent) |
-| Distributed tracing | No | No | No | Yes (OpenTelemetry) |
+| Typed execution extensions / observers | No | No | No | Yes (APCore 0.35 OutcomeObserver protocol) |
+| Distributed tracing | No | No | No | Yes (host OpenTelemetry; in-tree tracing retired) |
 | Inter-module calls | No | No | No | Yes |
 | Zero-code YAML binding | No | No | No | Yes |
 | Framework scanner plugins | N/A | N/A | N/A | flask-smorest, flask-restx, native Flask |
@@ -233,14 +240,14 @@ If flask-apcore is not built, Flask developers who need MCP capabilities will:
 | --------- | ----------- | --------- |
 | Flask Extension (`init_app`) | **High** | Standard Flask extension pattern, well-documented, widely used |
 | Blueprint scanner (native Flask) | **Medium-High** | `app.url_map` provides route enumeration; `app.view_functions` provides callables. Challenge: Flask routes often lack type hints, so schema inference is weaker than FastAPI |
-| @module decorator bridge | **High** | apcore-python v0.3.0 provides complete decorator support; flask-apcore only needs bridging and Flask-context injection |
+| @module decorator bridge | **High** | APCore 0.35 provides complete decorator support; flask-apcore only needs bridging and Flask-context injection |
 | YAML binding support | **High** | apcore BindingLoader is already built; flask-apcore just needs to wire auto-loading on startup |
 | Multi-backend schema inference | **Medium** | marshmallow schemas (via flask-smorest) and Pydantic models are well-structured; native type hints are sparse in typical Flask code; fallback to string-type parameters is necessary |
 | flask-smorest scanner | **Medium-High** | flask-smorest uses marshmallow schemas with `@blp.arguments()` / `@blp.response()` decorators; schema extraction is structured |
 | flask-restx scanner | **Medium-High** | flask-restx provides `api.models` and `@api.expect()` / `@api.marshal_with()` decorators; Swagger schema extraction is documented |
-| MCP Server output (stdio) | **High** | apcore-mcp-python's `serve(registry)` handles the entire MCP layer; flask-apcore only calls it |
-| MCP Server output (HTTP Streamable) | **Medium** | Requires running an async MCP server alongside or independently of Flask's WSGI server; apcore-mcp-python handles the server, but orchestration needs design |
-| WSGI/async split | **Medium** | Flask is WSGI-synchronous; MCP Server (via apcore-mcp-python) runs on asyncio. The `flask apcore serve` command launches an independent asyncio event loop. This is architecturally clean but means the MCP server is a separate process/thread, not embedded in Flask's request cycle |
+| MCP Server output (stdio) | **High** | `apcore_kit.mcp.serve(registry)` handles the entire MCP layer; flask-apcore only calls it |
+| MCP Server output (HTTP Streamable) | **Medium** | Requires running an async MCP server alongside or independently of Flask's WSGI server; `apcore_kit.mcp` handles the server, with APCore 0.35 mandatory remote governance (ACL + authenticator + fail-closed audit) |
+| WSGI/async split | **Medium** | Flask is WSGI-synchronous; MCP Server (via `apcore_kit.mcp`) runs on asyncio. The `flask apcore serve` command launches an independent asyncio event loop. This is architecturally clean but means the MCP server is a separate process/thread, not embedded in Flask's request cycle |
 | Click CLI commands | **High** | Flask uses Click natively; `flask apcore scan` and `flask apcore serve` are natural extensions |
 
 **Technical verdict**: All P0 components are technically feasible. The highest-risk component is multi-backend schema inference due to Flask's historically weak typing culture. The WSGI/async split is an architectural challenge but not a blocker -- the clean separation (Flask WSGI for HTTP, independent asyncio for MCP) is actually simpler than trying to embed async MCP into a WSGI server.
@@ -251,7 +258,7 @@ If flask-apcore is not built, Flask developers who need MCP capabilities will:
 | ------ | ---------- |
 | Developer | Solo developer, personal project |
 | Timeline | No hard deadlines; quality over speed |
-| Dependencies | apcore-python v0.3.0 (stable), apcore-mcp-python (already built) |
+| Dependencies | `apcore-kit[toolkit]` 0.3 (targets APCore 0.35), optional `apcore-kit[mcp]` |
 | External dependencies | Flask 3.x (stable), Pydantic >= 2.0 (stable), MCP Python SDK (stable, 409M downloads) |
 | Reference implementation | django-apcore provides proven architecture patterns to adapt |
 | Infrastructure | PyPI publishing, GitHub hosting -- no cost |
@@ -280,7 +287,7 @@ Conditions for proceeding:
 
 3. **Discoverability must be addressed proactively.** The package description, README, and PyPI metadata must prominently feature "flask mcp server" keywords. Without this, developers searching for Flask MCP solutions will not find the project. Consider registering `flask-mcp-apcore` as a PyPI alias.
 
-4. **apcore-python v0.3.0 must remain stable.** Since flask-apcore depends on apcore-python, any instability in the SDK propagates. The same developer controls both, so this is manageable but must be prioritized.
+4. **APCore 0.35 / APCore Kit 0.3 must remain stable.** Since flask-apcore depends on APCore, any instability in the SDK propagates. The same developer controls both, so this is manageable but must be prioritized.
 
 5. **Solo developer risk must be acknowledged.** Two apcore framework integrations (django-apcore + flask-apcore) are a significant maintenance burden. Prioritization between the two projects must be deliberate.
 
@@ -394,7 +401,7 @@ Flask developers who want to expose their application logic to AI agents (via MC
 | Pain point | Wants to define AI-callable modules from scratch with enforced schemas; tired of manually writing JSON Schema for each MCP tool |
 | Goal | Use `@module` decorator to define clean, schema-enforced modules that AI agents can discover and call |
 | Entry point | `from flask_apcore import module` then writes `@module`-decorated functions with Pydantic type hints |
-| Depth | Full Mode from day one -- uses ACL to control which AI agents can call which modules, middleware for logging, YAML bindings for external configuration |
+| Depth | Full Mode from day one -- uses ACL to control which AI agents can call which modules, OutcomeObservers for logging/observability, YAML bindings for external configuration |
 
 ---
 
@@ -457,7 +464,7 @@ Flask developers who want to expose their application logic to AI agents (via MC
 - The MCP server runs on an independent asyncio event loop (not inside Flask's WSGI server)
 - The server lists all registered tools with their schemas when queried by an MCP client
 - A tool call executes the underlying Flask function and returns structured output
-- Requires `apcore-mcp-python` optional dependency; provides a clear error message if not installed
+- Requires the `apcore-kit[mcp]` optional dependency; provides a clear error message if not installed
 
 ### US-06: Scan flask-restx Endpoints
 
@@ -475,7 +482,7 @@ Flask developers who want to expose their application logic to AI agents (via MC
 **As** a developer integrating with OpenAI-compatible APIs, **I want to** export my apcore modules as OpenAI tool definitions, **so that** I can use them with GPT-4, Claude API, or any OpenAI-compatible service.
 
 **Acceptance Criteria:**
-- The apcore Registry populated by flask-apcore can be passed to `to_openai_tools(registry)` from apcore-mcp-python
+- The apcore Registry populated by flask-apcore can be passed to `to_openai_tools(registry)` from `apcore_kit.mcp`
 - Output conforms to OpenAI's tool calling JSON Schema format
 - Each tool includes name, description, and parameters with JSON Schema
 - CLI command `flask apcore export --format openai` outputs tool definitions to stdout or a file
@@ -509,8 +516,8 @@ Flask developers who want to expose their application logic to AI agents (via MC
 **Acceptance Criteria:**
 - A module initially discovered via Blueprint scan can be overridden with a YAML binding file or @module decorator
 - Adding ACL rules to a specific module does not require changes to other modules
-- Adding middleware to the apcore pipeline does not affect Flask's own middleware
-- OpenTelemetry tracing can be enabled per-module or globally via configuration
+- Adding typed APCore extensions/observers does not affect Flask's own request hooks
+- Host OpenTelemetry tracing propagates W3C trace context through Flask requests
 - The upgrade path does not require re-scanning or re-generating existing module definitions
 
 ---
@@ -523,7 +530,7 @@ Flask developers who want to expose their application logic to AI agents (via MC
 | -- | ------- | ----------- | ---------- |
 | PRD-FAP-001 | Flask Extension Core | `Apcore` Flask extension with `init_app(app)` pattern, Flask config integration (`APCORE_*`), singleton Registry/Executor, and startup hooks for auto-discovery | US-08 |
 | PRD-FAP-002 | Blueprint Scanner (Native Flask) | Scan `app.url_map` and `app.view_functions` to discover Flask routes, extract type hints and docstrings, generate apcore module definitions | US-01, US-02 |
-| PRD-FAP-003 | @module Decorator Bridge | Bridge apcore-python's `@module` decorator into Flask's application context, enabling Flask-context-aware module functions with auto-registration | US-03 |
+| PRD-FAP-003 | @module Decorator Bridge | Bridge APCore's `@module` decorator into Flask's application context, enabling Flask-context-aware module functions with auto-registration | US-03 |
 | PRD-FAP-004 | YAML Binding Support | Auto-load YAML binding files from configured directory on Flask app startup using apcore BindingLoader, register as modules in Registry | US-04 |
 | PRD-FAP-005 | MCP Serve Command (STDIO) | `flask apcore serve --stdio` Click CLI command that loads all registered modules, launches independent asyncio event loop, and starts MCP Server via `serve(registry)` | US-05 |
 | PRD-FAP-006 | Multi-Backend Schema Inference | Schema inference engine supporting: (a) Pydantic models, (b) marshmallow schemas, (c) Python type hints, (d) YAML external schemas. Auto-detect which backend is available per route. | US-01, US-02, US-03, US-04 |
@@ -661,7 +668,7 @@ graph TB
         OA[OpenAI API]
     end
 
-    subgraph "Output Layer (apcore-mcp-python)"
+    subgraph "Output Layer (apcore-kit mcp)"
         MCP[MCP Server<br/>stdio / streamable-http]
         OAT[OpenAI Tools<br/>JSON Schema export]
     end
@@ -749,7 +756,7 @@ graph TB
 graph LR
     subgraph "Core (always installed)"
         FL[Flask >= 3.0]
-        AP[apcore-python >= 0.3.0]
+        AP[apcore-kit[toolkit] >= 0.3.0]
         PY[pydantic >= 2.0]
     end
 
@@ -762,7 +769,7 @@ graph LR
     end
 
     subgraph "Optional: mcp extra"
-        AM[apcore-mcp-python >= 0.1.0]
+        AM[apcore-kit[mcp] >= 0.3.0]
     end
 
     FAP[flask-apcore] --> FL & AP & PY
@@ -823,7 +830,7 @@ flask-apcore/
 
 ### 14.4 WSGI/Async Architecture
 
-The WSGI/async split is a critical architectural decision for flask-apcore. Flask is a WSGI framework (synchronous), while MCP servers (via apcore-mcp-python) run on asyncio (asynchronous). The architecture handles this cleanly:
+The WSGI/async split is a critical architectural decision for flask-apcore. Flask is a WSGI framework (synchronous), while MCP servers (via `apcore_kit.mcp`) run on asyncio (asynchronous). The architecture handles this cleanly:
 
 ```mermaid
 graph TB
@@ -836,7 +843,7 @@ graph TB
 
     subgraph "MCP Server Process (asyncio)"
         LOOP[asyncio Event Loop]
-        SERVE[apcore-mcp serve]
+        SERVE[apcore-kit mcp serve]
         STDIO[stdio Transport]
         HTTP[HTTP Transport]
     end
@@ -955,7 +962,7 @@ gantt
 | M4: v0.1.0 Release | ~May 1, 2026 | Published on PyPI with documentation, community outreach begun |
 | M5: v0.2.0 Release (P1 features) | ~Jun 15, 2026 | flask-smorest scanner, flask-restx scanner, HTTP transport, OpenAI export, dry-run, validation |
 
-**Note:** These dates are estimates for a solo developer working part-time on a personal project. There are no hard deadlines. Dates will shift based on actual velocity, the stability of apcore-python v0.3.0, and the parallel progress of django-apcore.
+**Note:** These dates are estimates for a solo developer working part-time on a personal project. There are no hard deadlines. Dates will shift based on actual velocity, the stability of APCore 0.35 / APCore Kit 0.3, and the parallel progress of django-apcore.
 
 ---
 
@@ -965,14 +972,14 @@ gantt
 | -- | ---- | ---------- | ------ | -------- | ---------- |
 | R1 | **Flask's weak typing produces poor auto-discovered schemas** -- native Flask routes often lack type hints, producing MCP tools with `{"type": "string"}` for every parameter | High | High | **Critical** | Multi-backend schema inference compensates: prioritize routes with Pydantic/marshmallow schemas; provide clear warnings for untyped routes; document the "add type hints for better schemas" upgrade path; Lite Mode sets realistic expectations |
 | R2 | **Discoverability failure** -- developers search "flask mcp" and find nothing because package is named "flask-apcore" | High | High | **Critical** | Include "flask mcp server" prominently in PyPI description, README title, and package keywords. Consider registering `flask-mcp-apcore` as a PyPI alias. Write blog posts and community posts using "Flask MCP" terminology. |
-| R3 | **apcore protocol adoption fails** -- developers prefer direct MCP over the apcore abstraction layer | Medium-High | Critical | **High** | Position flask-apcore's Lite Mode as a standalone Flask MCP solution (value even without understanding apcore). Full Mode's benefits (ACL, middleware, multi-protocol) are opt-in upsells, not requirements. |
+| R3 | **apcore protocol adoption fails** -- developers prefer direct MCP over the apcore abstraction layer | Medium-High | Critical | **High** | Position flask-apcore's Lite Mode as a standalone Flask MCP solution (value even without understanding apcore). Full Mode's benefits (ACL, observability, multi-protocol) are opt-in upsells, not requirements. |
 | R4 | **Solo developer maintaining two framework integrations** -- django-apcore + flask-apcore is a significant maintenance burden | Medium-High | High | **High** | Share scanner architecture between projects (abstract base scanner). Prioritize flask-apcore v0.1.0 before django-apcore P1 features. Actively seek co-maintainers after initial release. |
 | R5 | **WSGI/async tension creates subtle bugs** -- running async MCP server with sync Flask functions via `to_thread()` may cause database connection issues, context loss, or thread-safety problems | Medium | High | **High** | Extensive integration testing of the WSGI/async bridge. Ensure Flask app_context is properly pushed in worker threads. Document known limitations clearly. |
 | R6 | **A simple "flask-mcp" package captures mindshare first** -- someone ships a basic but well-marketed Flask MCP package during the 6-12 month window | Medium | High | **Medium-High** | Ship Lite Mode (v0.1.0) as fast as possible to establish the name. Differentiate on depth (Full Mode features) rather than racing on simplicity. |
 | R7 | **flask-smorest and flask-restx have declining usage** -- investing in scanner plugins for frameworks that are losing momentum | Low-Medium | Medium | **Medium** | flask-smorest (~180K monthly downloads) and flask-restx (~800K monthly downloads) are still significant. Scanner plugin architecture means minimal wasted investment if usage declines -- plugins are independent modules. |
-| R8 | **Flask developers resist additional dependencies** -- Flask's "micro" philosophy creates resistance to installing a framework with 3 core dependencies | Medium | Medium | **Medium** | Keep core dependencies minimal (Flask, apcore-python, Pydantic). All scanner frameworks are optional extras. Lite Mode works with zero optional dependencies. Emphasize in docs: "adds 2 deps to your Flask app." |
+| R8 | **Flask developers resist additional dependencies** -- Flask's "micro" philosophy creates resistance to installing a framework with 3 core dependencies | Medium | Medium | **Medium** | Keep core dependencies minimal (Flask, apcore-kit[toolkit]). All scanner frameworks are optional extras. Lite Mode works with zero optional dependencies. Emphasize in docs: "adds 2 deps to your Flask app." |
 | R9 | **MCP protocol itself loses momentum** -- replaced by a different standard | Low | Critical | **Medium** | apcore's multi-output design (MCP + OpenAI Tools) hedges this. The module definition layer is protocol-agnostic; only the output layer would need updating. |
-| R10 | **apcore-python v0.3.0 introduces breaking changes** -- flask-apcore built against unstable SDK | Low-Medium | High | **Medium** | Same developer controls both projects. Pin to specific apcore-python versions. Run CI against apcore-python's main branch to catch breakages early. |
+| R10 | **APCore / APCore Kit introduces breaking changes** -- flask-apcore built against evolving SDK | Low-Medium | High | **Medium** | Same org controls both projects. Pin to the paired `apcore` / `apcore-kit` floors and run CI against the declared minimum versions. |
 
 ---
 
@@ -982,8 +989,8 @@ gantt
 
 | Dependency | Version | Status | Risk |
 | ---------- | ------- | ------ | ---- |
-| apcore-python | >= 0.3.0 | Stable (v0.3.0 released) | Low -- same team, stable API |
-| apcore-mcp-python | >= 0.1.0 | Released | Low -- already built and tested |
+| apcore-kit[toolkit] | >= 0.3.0 | Stable (targets APCore 0.35) | Low -- same team, stable API |
+| apcore-kit[mcp] | >= 0.3.0 | Released | Low -- optional MCP surface |
 | django-apcore | N/A (sister project) | In development | Low -- shared patterns, not a dependency |
 
 ### 18.2 External Dependencies
@@ -995,7 +1002,7 @@ gantt
 | flask-smorest | >= 0.42 (optional) | Stable | Low |
 | flask-restx | >= 1.0 (optional) | Stable | Low |
 | marshmallow | >= 3.0 (transitive via flask-smorest) | Stable | Very Low |
-| MCP Python SDK | >= 1.0 (transitive via apcore-mcp-python) | Stable (409M downloads) | Very Low |
+| MCP Python SDK | >= 1.0 (transitive via apcore-kit[mcp]) | Stable | Very Low |
 
 ### 18.3 Infrastructure Dependencies
 
@@ -1106,7 +1113,7 @@ dependencies = [
 [project.optional-dependencies]
 smorest = ["flask-smorest>=0.42"]
 restx = ["flask-restx>=1.0"]
-mcp = ["apcore-mcp>=0.1.0"]
+mcp = ["apcore-kit[mcp]>=0.3.0"]
 all = ["flask-apcore[smorest,restx,mcp]"]
 dev = [
     "pytest",
@@ -1166,7 +1173,7 @@ This pattern is consistent with Flask-SQLAlchemy, Flask-Login, Flask-CORS, and o
 | Async handling | Django's `sync_to_async` | `asyncio.to_thread()` with Flask app context |
 | Singleton | Module-level Registry | Flask extension instance (app-scoped) |
 
-The architectures share the same apcore core (Registry, Executor, BindingLoader) but adapt to each framework's idioms. This shared core means improvements to apcore-python benefit both integrations.
+The architectures share the same APCore core (Registry, Executor, BindingLoader) but adapt to each framework's idioms. This shared core means improvements to APCore benefit both integrations.
 
 ---
 

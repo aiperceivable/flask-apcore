@@ -2,6 +2,91 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.0] - 2026-12-21
+
+Migration to the unified **APCore 0.35.0 + APCore Kit 0.3.0** SDK
+(`apcore-kit`; published PyPI `apcore-kit` 0.3.1). This is a breaking release
+for integrations that imported removed APCore 0.33/0.34 APIs.
+
+### Changed
+
+- **Dependencies**: replaced the split `apcore`, `apcore-toolkit`,
+  `apcore-mcp`, and `apcore-cli` packages with
+  `apcore-kit[toolkit] >= 0.3.0`; optional extras are now
+  `mcp = ["apcore-kit[mcp]>=0.3.0"]` and
+  `cli = ["apcore-kit[cli]>=0.3.0"]`.
+- **Third-party floors raised to current releases**: `flask >= 3.1.3`,
+  `pydantic >= 2.14.4`, `PyYAML >= 6.0.5`, `flask-smorest >= 0.47.0`,
+  `flask-restx >= 1.3.2`; dev tools raised to current releases (`pytest >= 9.2.0`,
+  `pytest-flask >= 1.3.0`, `pytest-asyncio >= 1.5.0`, `ruff >= 0.17.8`,
+  `mypy >= 2.5.0`, `pre-commit >= 4.7.0`, `coverage >= 7.18.0`,
+  `apdev[dev] >= 0.2.11`).
+- **Imports migrated** to the unified namespace: `apcore` -> `apcore_kit.core`,
+  `apcore.config` / `ACL` / `Config` -> `apcore_kit.config`,
+  `apcore_toolkit` -> `apcore_kit.toolkit`, `apcore_mcp` -> `apcore_kit.mcp`,
+  events -> `apcore_kit.runtime`, system modules ->
+  `apcore_kit.ops.register_sys_modules`, and perception observers ->
+  `apcore_kit.core.perception`.
+- **Executor governance** is now wired at construction:
+  - `APCORE_ACL_PATH` loads a Kit ACL and supplies `ACLAuthorizer` to
+    `Executor(...)` with an explicit `audit_disabled=True` opt-out.
+  - Executors without an ACL are assembled as local ungoverned executors with
+    `local_zero_config=True` and `audit_disabled=True`.
+  - `APCORE_EXECUTOR_CONFIG` is compiled into Core `ExecutorSettings` via
+    `compile_executor_settings`. Declared retired `middleware`, `mcp.middleware`,
+    `pipeline`, or `mcp.pipeline` keys fail with `CONFIG_INVALID`.
+- **Observability** now uses Step 11 `OutcomeObserver`s:
+  - `MetricsMiddleware` -> `apcore_kit.ops.MetricsObserver`
+  - `ObsLoggingMiddleware` -> `apcore_kit.ops.LoggingObserver` with
+    `apcore_kit.ops.ContextLogger`
+  - `ErrorHistoryMiddleware` -> `apcore_kit.core.perception.ErrorHistoryObserver`
+  - `UsageMiddleware` -> `apcore_kit.ops.UsageObserver` (with the
+    `apcore_kit.ops.UsageCollector` shared with `system.usage.*` modules)
+  - `PlatformNotifyMiddleware` -> `apcore_kit.core.perception.ThresholdAlertObserver`
+    emitting `ApCoreEvent`s on the runtime `EventEmitter`
+  - `APCORE_MIDDLEWARES` dotted paths are resolved as Step 11 observers instead
+    of legacy middleware; non-observer classes are rejected with a clear error.
+- **Approval modes** now resolve to `apcore_kit.core.InMemoryApprovalHandler`
+  (`auto-approve` -> `default_decision="approved"`, `always-deny` ->
+  `default_decision="rejected"`); `elicit` remains
+  `apcore_kit.mcp.ElicitationApprovalHandler`.
+- **Output formatter resolution** uses `apcore_kit.toolkit.resolve_formatter_target`,
+  translating legacy `apcore_toolkit.*` formatter paths to
+  `apcore_kit.toolkit.*`.
+- **YAML bindings** delegate to the shared `apcore_kit.toolkit.YAMLWriter`.
+- **HTTP/SSE MCP serving** with ACL + JWT now compiles a remote-governance-ready
+  `BoundEntry` with an in-memory fail-closed audit sink, matching APCore 0.35's
+  mandatory remote governance contract.
+
+### Removed
+
+- Re-exports of deleted Core symbols: `Middleware`, `AutoApproveHandler`,
+  `AlwaysDenyHandler`. New equivalents exported: `ACLRule`, `ACLAuthorizer`,
+  `InMemoryApprovalHandler`, `ApprovalRequest`, `ApprovalResult`.
+- The `Apcore.extension_manager` property and
+  `app.extensions["apcore"]["extension_manager"]` entry (`ExtensionManager`
+  removed from Core 0.35).
+- `app.extensions["apcore"]["observability_middlewares"]` in favour of
+  `app.extensions["apcore"]["outcome_observers"]`.
+- In-tree tracing middleware/exporters (`APCORE_TRACING_*` settings remain
+  accepted for compatibility but log a warning and do not wire tracing; use a
+  standard OpenTelemetry SDK).
+
+### Notes
+
+- `APCORE_MIDDLEWARES` keeps its configuration key name for compatibility, but
+  its values must now be dotted paths to `OutcomeObserver` classes implementing
+  `observe(redacted_outcome)`.
+- `APCORE_SYS_MODULES_EVENTS_ENABLED` now controls the runtime `EventEmitter`
+  and threshold-alert observer; `register_sys_modules` registers system modules
+  from `apcore_kit.ops`.
+
+### Fixed
+
+- YAML binding output now omits the toolkit-only `examples` and `suggested_alias` keys rejected by `BindingLoader`, so `flask apcore scan --output yaml` files load on startup (while preserving `display`).
+- System modules now share the `apcore_kit.ops` usage collector and receive the configured `ACLAuthorizer`, so `system.usage.*` counts real calls and `system.manifest.*` respects ACL visibility. Threshold alerts use a separate Core perception collector as required by `ThresholdAlertObserver`.
+
+
 ## [0.4.2] - 2026-11-23
 
 Dependency uplift to the aligned apcore 0.33.0 / apcore-toolkit 0.15.0 /

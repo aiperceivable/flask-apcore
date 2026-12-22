@@ -7,7 +7,7 @@
 | Field | Value |
 |-------|-------|
 | **Document Title** | Technical Design: flask-apcore |
-| **Version** | 1.0 |
+| **Version** | 1.1 |
 | **Author** | Engineering Team |
 | **Reviewers** | -- |
 | **Date** | 2026-02-21 |
@@ -22,18 +22,32 @@
 | Version | Date | Author | Description |
 |---------|------|--------|-------------|
 | 1.0 | 2026-02-21 | Engineering Team | Initial technical design based on PRD v1.0 |
+| 1.1 | 2026-12-21 | Engineering Team | Migrate to APCore 0.35 / APCore Kit 0.3 unified SDK (`apcore-kit`), Step 11 OutcomeObservers, constructor-wired governance |
 
 ---
 
+> **SDK baseline (APCore 0.35 / APCore Kit 0.3):** The legacy split packages
+> (`apcore-toolkit`, `apcore-mcp`, `apcore-cli`, `apcore-a2a`) are retired in
+> favour of `apcore-kit` extras. Imports use `apcore_kit.core`,
+> `apcore_kit.config`, `apcore_kit.runtime`, `apcore_kit.ops`,
+> `apcore_kit.toolkit`, `apcore_kit.mcp`, and `apcore_kit.cli`.
+> `ExtensionManager`, `Middleware`, `AutoApproveHandler`, `AlwaysDenyHandler`,
+> and the in-tree tracing middleware/exporters were removed. Governance is
+> wired at construction (`ACLAuthorizer`, `ApprovalHandler`, audit sink or
+> explicit `audit_disabled`), observability uses Step 11 `OutcomeObserver`s,
+> and HTTP/SSE MCP serving requires mandatory remote governance. Historical
+> sections below that mention middleware or tracing describe the pre-0.35
+> design and are retained for traceability.
+
 ## 3. Executive Summary
 
-flask-apcore is a Flask Extension that bridges the apcore (AI-Perceivable Core) protocol into the Flask ecosystem, enabling Flask developers to expose existing routes and business logic as MCP Servers and OpenAI-compatible Tools. The design follows a thin-wrapper architecture: flask-apcore coordinates Flask-specific concerns (Extension lifecycle, Click CLI, Blueprint introspection, application context management) while delegating protocol logic to the apcore Python SDK (v0.3.0+) and MCP transport to apcore-mcp-python (v0.1.0+).
+flask-apcore is a Flask Extension that bridges the apcore (AI-Perceivable Core) protocol into the Flask ecosystem, enabling Flask developers to expose existing routes and business logic as MCP Servers and OpenAI-compatible Tools. The design follows a thin-wrapper architecture: flask-apcore coordinates Flask-specific concerns (Extension lifecycle, Click CLI, Blueprint introspection, application context management) while delegating protocol logic to APCore Core 0.35 re-exported through APCore Kit 0.3 (`apcore-kit[toolkit]`) and MCP transport to `apcore-kit[mcp]`.
 
 The architecture centers on three integration paths -- Blueprint scanning (Lite Mode), `@module` decorator (Full Mode), and YAML binding (zero-code) -- unified through a shared apcore Registry. A multi-backend schema inference engine auto-detects and converts Pydantic models, marshmallow schemas, Python type hints, and YAML-defined schemas into JSON Schema for AI-perceivable module definitions. Scanner plugins provide framework-specific route introspection for native Flask, flask-smorest, and flask-restx.
 
 The critical WSGI/async architectural challenge is resolved through a hybrid model: Flask's WSGI application remains synchronous, while the MCP server runs on an independent asyncio event loop launched via the `flask apcore serve` CLI command. Module functions execute within the asyncio loop via `asyncio.to_thread()` with Flask application context explicitly pushed, ensuring access to `current_app`, database connections, and other Flask-managed resources without modifying the synchronous function signatures.
 
-The total estimated codebase is approximately 2,000--2,500 lines of Python, achievable by a solo developer building on existing apcore SDK and apcore-mcp-python infrastructure.
+The total estimated codebase is approximately 2,000--2,500 lines of Python, achievable by a solo developer building on the APCore 0.35 + APCore Kit 0.3 infrastructure.
 
 ---
 
@@ -44,8 +58,8 @@ The total estimated codebase is approximately 2,000--2,500 lines of Python, achi
 | ID | Goal | Design Implication |
 |----|------|--------------------|
 | DG-1 | Flask-idiomatic developer experience | Use `init_app()` Extension pattern, `app.config` for settings, Click for CLI, Blueprint for organization |
-| DG-2 | Thin wrapper over apcore ecosystem | Delegate protocol logic to apcore SDK, MCP transport to apcore-mcp-python; flask-apcore contains only Flask-specific coordination |
-| DG-3 | Progressive depth (Lite to Full Mode) | Architecture supports 3-line zero-config through full ACL/middleware/tracing without redesign |
+| DG-2 | Thin wrapper over apcore ecosystem | Delegate protocol logic to APCore Kit (`apcore_kit.core` / `apcore_kit.toolkit`), MCP transport to `apcore_kit.mcp`; flask-apcore contains only Flask-specific coordination |
+| DG-3 | Progressive depth (Lite to Full Mode) | Architecture supports 3-line zero-config through ACL governance and Step 11 OutcomeObserver observability |
 | DG-4 | Multi-backend schema inference | Detect and convert Pydantic, marshmallow, type hints, and YAML schemas without requiring a single mandatory schema library |
 | DG-5 | Clean WSGI/async separation | Flask WSGI process and MCP asyncio server coexist without embedding async into WSGI or requiring ASGI |
 | DG-6 | Scanner plugin extensibility | New framework scanners (flask-smorest, flask-restx, future frameworks) can be added without modifying core code |
@@ -61,7 +75,7 @@ The total estimated codebase is approximately 2,000--2,500 lines of Python, achi
 | NG-4 | Django Admin-style dashboard | Flask has no built-in admin. Deferred to P2. (PRD PRD-FAP-018) |
 | NG-5 | Quart or ASGI Flask support | Different runtime model. (PRD NG5) |
 | NG-6 | Template-rendering route scanning | HTML-returning routes cannot be meaningfully converted to MCP tools. (PRD NG8) |
-| NG-7 | Custom MCP transport implementation | Delegates entirely to apcore-mcp-python |
+| NG-7 | Custom MCP transport implementation | Delegates entirely to `apcore_kit.mcp` |
 | NG-8 | Database models or migrations | flask-apcore is stateless; all state is in-memory (Registry) or on disk (YAML/Python files) |
 
 ---
@@ -77,8 +91,8 @@ flowchart TB
 
     FlaskApcore["[System]<br/>flask-apcore<br/><i>Flask Extension that bridges Flask APIs<br/>to apcore protocol and MCP output</i>"]
 
-    ApcoreSDK["[External System]<br/>apcore SDK v0.3.0+<br/><i>Schema-driven module framework:<br/>Registry, Executor, @module, BindingLoader</i>"]
-    ApcoreMCP["[External System]<br/>apcore-mcp-python v0.1.0+<br/><i>MCP Server (stdio/streamable-http)<br/>and OpenAI Tools converter</i>"]
+    ApcoreSDK["[External System]<br/>APCore 0.35 + APCore Kit 0.3<br/><i>Schema-driven module framework:<br/>Registry, Executor, @module, BindingLoader</i>"]
+    ApcoreMCP["[External System]<br/>apcore-kit[mcp] 0.3<br/><i>MCP Server (stdio/streamable-http)<br/>and OpenAI Tools converter</i>"]
     FlaskSmorest["[External System]<br/>flask-smorest >= 0.42<br/><i>marshmallow-based Flask API framework<br/>(optional dependency)</i>"]
     FlaskRestx["[External System]<br/>flask-restx >= 1.0<br/><i>Swagger/OpenAPI Flask API framework<br/>(optional dependency)</i>"]
     FlaskProject["[External System]<br/>Flask Application<br/><i>The developer's existing Flask app<br/>with Blueprints, routes, and view functions</i>"]
@@ -113,8 +127,8 @@ flowchart TB
     end
 
     subgraph "apcore Ecosystem"
-        ApcoreSDK["[Container: Python]<br/>apcore SDK v0.3.0+<br/><i>Registry, Executor, @module,<br/>BindingLoader, Context</i>"]
-        ApcoreMCP["[Container: Python]<br/>apcore-mcp-python v0.1.0+<br/><i>serve() for MCP Server,<br/>to_openai_tools() for export</i>"]
+        ApcoreSDK["[Container: Python]<br/>APCore 0.35 via apcore-kit 0.3<br/><i>Registry, Executor, @module,<br/>BindingLoader, Context</i>"]
+        ApcoreMCP["[Container: Python]<br/>apcore-kit[mcp] 0.3<br/><i>serve() for MCP Server,<br/>to_openai_tools() for export</i>"]
     end
 
     subgraph "Flask Application (User's Project)"
@@ -176,10 +190,10 @@ flowchart TB
 
 flask-apcore acts as a minimal coordination layer. Each component delegates to an existing library:
 
-- **Module registration** delegates to `apcore.Registry` and `apcore.BindingLoader`
+- **Module registration** delegates to `apcore_kit.core.Registry` and `apcore_kit.toolkit.BindingLoader`
 - **Schema extraction** delegates to framework-specific introspection (marshmallow, flask-restx models)
-- **MCP serving** delegates to `apcore_mcp.serve()`
-- **OpenAI export** delegates to `apcore_mcp.to_openai_tools()`
+- **MCP serving** delegates to `apcore_kit.mcp.serve()`
+- **OpenAI export** delegates to `apcore_kit.mcp.to_openai_tools()`
 
 ```mermaid
 flowchart TB
@@ -196,10 +210,10 @@ flowchart TB
     end
 
     subgraph "External Libraries (unchanged)"
-        ApcoreReg["apcore.Registry"]
-        ApcoreBind["apcore.BindingLoader"]
-        ApcoreServe["apcore_mcp.serve()"]
-        ApcoreOAI["apcore_mcp.to_openai_tools()"]
+        ApcoreReg["apcore_kit.core.Registry"]
+        ApcoreBind["apcore_kit.toolkit.BindingLoader"]
+        ApcoreServe["apcore_kit.mcp.serve()"]
+        ApcoreOAI["apcore_kit.mcp.to_openai_tools()"]
     end
 
     Extension --> Config
@@ -227,7 +241,7 @@ flowchart TB
 
 #### Option B: Deep Integration
 
-flask-apcore reimplements core apcore functionality natively using Flask patterns. Instead of delegating to `apcore.Registry`, it maintains its own registry backed by Flask `app.extensions`. The `@module` decorator is reimplemented with Flask-specific features (request injection, before/after hooks). The MCP server is built directly on the MCP Python SDK, bypassing apcore-mcp-python.
+flask-apcore reimplements core apcore functionality natively using Flask patterns. Instead of delegating to `apcore.Registry`, it maintains its own registry backed by Flask `app.extensions`. The `@module` decorator is reimplemented with Flask-specific features (request injection, before/after hooks). The MCP server is built directly on the MCP Python SDK, bypassing APCore Kit MCP.
 
 ```mermaid
 flowchart TB
@@ -243,7 +257,7 @@ flowchart TB
     end
 
     subgraph "External (minimal)"
-        MCP_SDK["MCP Python SDK<br/>(direct, not via apcore-mcp)"]
+        MCP_SDK["MCP Python SDK<br/>(direct, not via APCore Kit MCP)"]
     end
 
     Extension --> FlaskRegistry
@@ -309,7 +323,7 @@ flowchart LR
         AppCtx["Flask app_context()"]
         Registry["apcore Registry<br/>(populated)"]
         AsyncLoop["asyncio.run()"]
-        MCPServer["MCP Server<br/>(apcore-mcp)"]
+        MCPServer["MCP Server<br/>(apcore-kit.mcp)"]
         ThreadPool["ThreadPoolExecutor<br/>asyncio.to_thread()"]
     end
 
@@ -525,8 +539,8 @@ The extension stores per-app state in `app.extensions["apcore"]` as a dictionary
 
 ```python
 {
-    "registry": Registry,       # Singleton apcore.Registry
-    "executor": Executor | None,  # Lazily created when middleware/ACL configured
+    "registry": Registry,       # Singleton apcore_kit.core.Registry
+    "executor": Executor | None,  # Lazily created when ACL/observers/executor config configured
     "settings": ApcoreSettings,  # Validated config dataclass
 }
 ```
@@ -540,8 +554,8 @@ sequenceDiagram
     participant App as Flask App
     participant Ext as Apcore.init_app()
     participant Config as ApcoreSettings
-    participant Registry as apcore.Registry
-    participant BL as apcore.BindingLoader
+    participant Registry as apcore_kit.core.Registry
+    participant BL as apcore_kit.toolkit.BindingLoader
     participant Packages as User Packages
 
     App->>Ext: init_app(app)
@@ -551,7 +565,7 @@ sequenceDiagram
         Ext-->>App: Propagate exception
     end
 
-    Ext->>Registry: Create apcore.Registry()
+    Ext->>Registry: Create apcore_kit.core.Registry()
     Ext->>Ext: Store in app.extensions["apcore"]
     Ext->>Ext: Register CLI command group
 
@@ -683,8 +697,8 @@ def load_settings(app: Flask) -> ApcoreSettings:
 
 #### Responsibilities
 
-- Provide app-scoped access to the singleton `apcore.Registry`
-- Provide lazy `apcore.Executor` creation when middleware/ACL is configured
+- Provide app-scoped access to the singleton `apcore_kit.core.Registry`
+- Provide lazy governed `apcore_kit.core.Executor` creation when ACL, OutcomeObservers, or executor config is configured
 - Provide context factory resolution
 - Thread-safe singleton creation
 
@@ -1178,7 +1192,7 @@ flowchart TD
 
 ```python
 class YAMLWriter:
-    """Generates .binding.yaml files compatible with apcore.BindingLoader."""
+    """Generates .binding.yaml files compatible with apcore_kit.toolkit.BindingLoader."""
 
     def write(
         self,
@@ -1438,9 +1452,9 @@ sequenceDiagram
     participant CLI as flask apcore serve
     participant App as Flask App
     participant Ext as Apcore Extension
-    participant Registry as apcore.Registry
+    participant Registry as apcore_kit.core.Registry
     participant Bridge as WSGI/Async Bridge
-    participant MCP as apcore_mcp.serve()
+    participant MCP as apcore_kit.mcp.serve()
     participant Client as AI Client
 
     Dev->>CLI: flask apcore serve --stdio
@@ -1453,9 +1467,9 @@ sequenceDiagram
         CLI-->>Dev: Error: "No apcore modules registered."
     end
 
-    CLI->>CLI: Check apcore-mcp-python installed
+    CLI->>CLI: Check apcore-kit[mcp] installed
     alt Not installed
-        CLI-->>Dev: Error: "apcore-mcp required. Install: pip install flask-apcore[mcp]"
+        CLI-->>Dev: Error: "apcore-kit[mcp] required. Install: pip install flask-apcore[mcp]"
     end
 
     CLI->>Bridge: Create module executor wrapper
@@ -1841,7 +1855,7 @@ The WSGI/async bridge is the mechanism by which synchronous Flask module functio
 flowchart TB
     subgraph "MCP Server Process (started by flask apcore serve)"
         subgraph "Main Thread: asyncio event loop"
-            MCPServer["MCP Server<br/>(apcore-mcp)"]
+            MCPServer["MCP Server<br/>(apcore-kit.mcp)"]
             EventLoop["asyncio event loop<br/>(asyncio.run)"]
         end
 
@@ -1873,7 +1887,7 @@ flowchart TB
 def create_module_executor(app: Flask) -> Callable:
     """Create a wrapper that executes sync module functions with Flask app context.
 
-    The MCP server (apcore-mcp-python) calls module functions asynchronously.
+    The MCP server (`apcore_kit.mcp`) calls module functions asynchronously.
     Since Flask modules are synchronous (WSGI), they must execute in a thread
     pool via asyncio.to_thread(). Each thread needs its own Flask application
     context to access current_app, g, and database connections.
@@ -1952,17 +1966,17 @@ def serve_command(transport, host, port, name):
             "or define modules with @module decorator."
         )
 
-    # Check apcore-mcp-python installed
+    # Check apcore-kit[mcp] installed
     try:
-        from apcore_mcp import serve
+        from apcore_kit.mcp import serve
     except ImportError:
         raise click.ClickException(
-            "apcore-mcp is required for 'flask apcore serve'. "
+            "apcore-kit[mcp] is required for 'flask apcore serve'. "
             "Install with: pip install flask-apcore[mcp]"
         )
 
-    # Detect if executor is needed (middleware/ACL configured)
-    use_executor = bool(settings.middlewares or settings.acl_path or settings.executor_config)
+    # Detect if executor is needed (observers/ACL/executor config configured)
+    use_executor = bool(settings.middlewares or settings.acl_path or settings.executor_config or ext_data.get("outcome_observers"))
     registry_or_executor = get_executor(app) if use_executor else registry
 
     click.echo(f"[flask-apcore] Starting MCP server '{name}' via {transport}...")
@@ -2262,7 +2276,7 @@ For MVP, flask-apcore does not implement auth bridging. All registered modules a
 | `flask apcore scan` (50 routes) | < 5 seconds | Wall-clock time |
 | `flask apcore scan` (200 routes) | < 15 seconds | Wall-clock time |
 | Auto-discovery (100 modules) | < 2 seconds | Flask app startup time impact |
-| MCP tools/list response | < 100ms | MCP client round-trip; inherited from apcore-mcp |
+| MCP tools/list response | < 100ms | MCP client round-trip; inherited from `apcore-kit[mcp]` |
 | MCP tools/call overhead | < 50ms above module execution time | Thread pool + context push overhead |
 | Memory per module | < 500KB | Registry + schema cache |
 | Extension init_app() | < 500ms with 50 bindings | Flask startup time impact |
@@ -2276,12 +2290,12 @@ For MVP, flask-apcore does not implement auth bridging. All registered modules a
 - Restx scanner calls `api.__schema__` once per Api instance, then iterates operations
 
 **Registry Performance:**
-- Module lookups are O(1) dict access (inherited from apcore SDK)
+- Module lookups are O(1) dict access (inherited from APCore SDK)
 - Registry is created once per Flask app process lifetime
 - No per-request registry operations in MCP serve mode
 
 **Startup Performance:**
-- Optional dependencies (flask-smorest, flask-restx, apcore-mcp-python) are imported lazily at first use, not at module load time
+- Optional layers (flask-smorest, flask-restx, apcore-kit[mcp], apcore-kit[cli]) are opt-in extras; the base install is `apcore-kit[toolkit]`
 - YAML binding files are loaded sequentially via `BindingLoader.load_binding_dir()` (I/O bound, not CPU bound)
 - For projects with >100 binding files, a single-pass directory scan with `pathlib.Path.glob()` is used (not recursive walk)
 
@@ -2308,20 +2322,23 @@ For MVP, flask-apcore does not implement auth bridging. All registered modules a
 
 | Dependency | Minimum | Maximum Tested | Notes |
 |------------|---------|---------------|-------|
-| Python | 3.10 | 3.13 | Required for `X \| Y` union syntax |
-| Flask | 3.0 | 3.1.x | Flask 3.x required for modern CLI and context handling |
-| apcore-python | 0.3.0 | Latest | Same developer; CI tests against main branch |
-| Pydantic | 2.0 | Latest | Pydantic v2 required for `model_json_schema()` |
-| flask-smorest | 0.42 | Latest | Optional; tested in CI |
-| flask-restx | 1.0 | Latest | Optional; tested in CI |
-| apcore-mcp-python | 0.1.0 | Latest | Optional; same developer |
+| Python | 3.11 | 3.13 | Matches `requires-python = ">=3.11"` |
+| Flask | 3.1.3 | Latest | Flask 3.x required for modern CLI and context handling |
+| apcore-kit[toolkit] | 0.3.0 | Latest | Targets APCore 0.35; installs Core 0.35 |
+| Pydantic | 2.14.4 | Latest | Pydantic v2 required for `model_json_schema()` |
+| PyYAML | 6.0.5 | Latest | Pulled by `apcore-kit[toolkit]` |
+| flask-smorest | 0.47.0 | Latest | Optional; tested in CI |
+| flask-restx | 1.3.2 | Latest | Optional; tested in CI |
+| apcore-kit[mcp] | 0.3.0 | Latest | Optional MCP surface (`flask apcore serve`) |
+| apcore-kit[cli] | 0.3.0 | Latest | Optional CLI surface |
 
 ### 15.2 CI Test Matrix
 
 ```
-Python: [3.10, 3.11, 3.12, 3.13]
-Flask: [3.0, 3.1]
-Optional extras: [none, smorest, restx, mcp, all]
+Python: [3.11, 3.12, 3.13]
+Flask: [3.1.3]
+Optional extras: [none, smorest, restx, mcp, cli, all]
+Minimum-versions job pins apcore==0.35.0 and apcore-kit==0.3.0
 ```
 
 ### 15.3 Upgrade Paths
@@ -2455,23 +2472,25 @@ flask-apcore/
 name = "flask-apcore"
 version = "0.1.0"
 description = "Flask MCP Server & AI module integration powered by apcore. Expose Flask routes as MCP tools and OpenAI-compatible functions with zero-config auto-discovery."
-requires-python = ">=3.10"
-license = "MIT"
+requires-python = ">=3.11"
+license = "Apache-2.0"
 keywords = [
     "flask", "mcp", "mcp-server", "flask-mcp", "ai", "apcore",
     "openai", "tools", "ai-agent", "model-context-protocol",
 ]
 dependencies = [
-    "flask>=3.0",
-    "apcore>=0.3.0",
-    "pydantic>=2.0",
+    "flask>=3.1.3",
+    "apcore-kit[toolkit]>=0.3.0",
+    "pydantic>=2.14.4",
+    "PyYAML>=6.0.5",
 ]
 
 [project.optional-dependencies]
-smorest = ["flask-smorest>=0.42"]
-restx = ["flask-restx>=1.0"]
-mcp = ["apcore-mcp>=0.1.0"]
-all = ["flask-apcore[smorest,restx,mcp]"]
+smorest = ["flask-smorest>=0.47.0"]
+restx = ["flask-restx>=1.3.2"]
+mcp = ["apcore-kit[mcp]>=0.3.0"]
+cli = ["apcore-kit[cli]>=0.3.0"]
+all = ["flask-apcore[mcp,cli,smorest,restx]"]
 dev = [
     "pytest",
     "pytest-flask",
@@ -2489,7 +2508,7 @@ dev = [
 | **apcore** | AI-Perceivable Core -- a schema-driven module development framework protocol |
 | **MCP** | Model Context Protocol -- Anthropic's open protocol for connecting AI models to tools |
 | **Registry** | apcore's central data structure holding all registered module instances |
-| **Executor** | apcore's 10-step execution pipeline (context, safety, lookup, ACL, validation, middleware, execute, output validation, middleware after, return) |
+| **Executor** | APCore 0.35 fixed governed 11-step pipeline (context, lookup, two-phase authorization, validation, approval, execution, observation via Step 11 OutcomeObservers) |
 | **FunctionModule** | apcore's wrapper adapting a Python function to the module interface (input_schema, output_schema, execute) |
 | **BindingLoader** | apcore's YAML parser creating FunctionModule instances from binding files |
 | **ScannedModule** | flask-apcore's intermediate representation of a scanned endpoint |
@@ -2499,7 +2518,7 @@ dev = [
 | **stdio transport** | MCP transport via stdin/stdout (used by Claude Desktop, Cursor) |
 | **streamable-http transport** | MCP transport via HTTP POST (JSON-RPC) + GET (SSE) |
 | **Lite Mode** | Zero-config integration: `Apcore(app)` + `flask apcore serve` auto-discovers all Blueprint routes |
-| **Full Mode** | Precise-control integration: `@module` decorator with explicit schemas, ACL, middleware |
+| **Full Mode** | Precise-control integration: `@module` decorator with explicit schemas, ACL/`ACLAuthorizer`, and typed execution extensions |
 | **WSGI** | Web Server Gateway Interface -- Python's synchronous web server standard (Flask's runtime model) |
 
 ### D. Comparison with django-apcore Architecture
@@ -2519,8 +2538,8 @@ dev = [
 
 ### E. References
 
-- apcore Python SDK source: `/Users/tercel/WorkSpace/aiperceivable/apcore-python/src/apcore/`
-- apcore-mcp-python source: `/Users/tercel/WorkSpace/aiperceivable/apcore-mcp-python/src/apcore_mcp/`
+- APCore 0.35 source: `/Users/tercel/Workspace/apstack/apcore/python/src/apcore/`
+- APCore Kit 0.3 source: `/Users/tercel/Workspace/apstack/apcore-kit/python/src/apcore_kit/`
 - django-apcore source: `/Users/tercel/WorkSpace/aiperceivable/django-apcore/src/django_apcore/`
 - django-apcore tech-design: `/Users/tercel/WorkSpace/aiperceivable/django-apcore/docs/django-apcore/tech-design.md`
 - MCP Protocol Specification: https://spec.modelcontextprotocol.io/

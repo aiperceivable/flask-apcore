@@ -1,6 +1,6 @@
 # flask-apcore
 
-Flask Extension for [apcore](https://github.com/aiperceivable/apcore-python) (AI-Perceivable Core) integration. Expose your Flask routes as MCP tools with auto-discovery, Pydantic schema inference, and built-in observability.
+Flask Extension for [APCore Kit](https://github.com/apstack/apcore-kit) (`apcore-kit`, targeting APCore 0.35) integration. Expose your Flask routes as MCP tools with auto-discovery, Pydantic schema inference, and built-in observability.
 
 ## Features
 
@@ -12,8 +12,8 @@ Flask Extension for [apcore](https://github.com/aiperceivable/apcore-python) (AI
 - **YAML binding** -- zero-code module definitions via external `.binding.yaml` files
 - **Python output** -- generate `@module`-decorated Python files from scanned routes
 - **MCP server** -- stdio and streamable-http transports via `flask apcore serve`
-- **Observability** -- distributed tracing, metrics, structured logging, error history, usage tracking
-- **System modules** -- built-in health, manifest, usage, and control modules (apcore 0.11.0+)
+- **Observability** -- metrics, structured logging, error history, usage tracking, and threshold alerts via Step 11 `OutcomeObserver`s (in-tree tracing is retired; use standard OpenTelemetry)
+- **System modules** -- built-in health, manifest, usage, and control modules from `apcore_kit.ops`
 - **Input validation** -- validate tool inputs against Pydantic schemas before execution
 - **CLI-first workflow** -- `flask apcore scan` + `flask apcore serve` for zero-intrusion integration
 - **MCP Tool Explorer** -- browser UI for inspecting modules via `flask apcore serve --explorer`
@@ -25,10 +25,15 @@ Flask Extension for [apcore](https://github.com/aiperceivable/apcore-python) (AI
 ## Requirements
 
 - Python >= 3.11
-- Flask >= 3.0
-- apcore >= 0.33.0
-- apcore-toolkit >= 0.15.0
-- apcore-mcp >= 0.23.4 (optional, required for `flask apcore serve`)
+- Flask >= 3.1.3
+- `apcore-kit[toolkit] >= 0.3.0` (targets APCore 0.35; includes pydantic and PyYAML)
+- pydantic >= 2.14.4
+- PyYAML >= 6.0.5
+- `apcore-kit[mcp] >= 0.3.0` (optional, required for `flask apcore serve`)
+
+The apcore floors track the paired **APCore 0.35 / APCore Kit 0.3** release train.
+`apcore-kit` re-exports Core from `apcore_kit.core`, so one install is enough
+for both the runtime and the toolkit adapters.
 
 ## Installation
 
@@ -39,8 +44,11 @@ pip install flask-apcore
 # With MCP server support (required for `flask apcore serve`)
 pip install flask-apcore[mcp]
 
+# With CLI / framework extras as needed
+pip install flask-apcore[cli,smorest,restx]
+
 # All optional extras
-pip install flask-apcore[mcp,smorest,restx]
+pip install flask-apcore[all]
 ```
 
 ## Quick Start
@@ -104,7 +112,7 @@ with app.app_context():
     apcore.metrics            # MetricsCollector | None
     apcore.events             # EventEmitter | None
     apcore.error_history      # ErrorHistory | None
-    apcore.usage              # UsageCollector | None
+    apcore.usage              # Core perception UsageCollector | None
 
     # Convenience methods
     apcore.call("task_stats.v1")
@@ -256,7 +264,7 @@ Options:
 
   Execution:
   --approval [off|elicit|auto-approve|always-deny]  Approval mode (default: off)
-  --output-formatter TEXT  Output formatter dotted path (e.g., apcore_toolkit.to_markdown)
+  --output-formatter TEXT  Output formatter dotted path (e.g., apcore_kit.toolkit.to_markdown)
 ```
 
 ## Configuration
@@ -277,10 +285,10 @@ app.config.update(
     APCORE_SYS_MODULES_EVENTS_ENABLED=False,  # Enable event system for platform notifications
 
     # Middleware & Execution
-    APCORE_MIDDLEWARES=[],              # Middleware dotted paths (e.g. ["myapp.mw.AuthMW"])
-    APCORE_ACL_PATH=None,              # ACL file path (e.g. "acl.yaml")
+    APCORE_MIDDLEWARES=[],              # Step 11 OutcomeObserver dotted paths (legacy Middleware removed in 0.35)
+    APCORE_ACL_PATH=None,              # ACL file path (wrapped in ACLAuthorizer for the governed Executor)
     APCORE_CONTEXT_FACTORY=None,       # Custom ContextFactory dotted path
-    APCORE_EXECUTOR_CONFIG=None,       # Executor config dict (passed to apcore.Config)
+    APCORE_EXECUTOR_CONFIG=None,       # Executor config dict compiled to Core ExecutorSettings
     APCORE_EXTENSIONS=[],              # Extension plugin dotted paths
 
     # MCP Server
@@ -302,9 +310,9 @@ app.config.update(
     APCORE_SERVE_REQUIRE_AUTH=True,          # Require auth for all requests
     APCORE_SERVE_EXEMPT_PATHS=None,          # Paths exempt from auth (list of strings)
 
-    # MCP Approval (apcore-mcp 0.8.0+)
+    # MCP Approval
     APCORE_SERVE_APPROVAL="off",             # Approval mode: off, elicit, auto-approve, always-deny
-    APCORE_SERVE_OUTPUT_FORMATTER=None,      # Output formatter dotted path
+    APCORE_SERVE_OUTPUT_FORMATTER=None,      # Output formatter dotted path (e.g. apcore_kit.toolkit.to_markdown)
 
     # MCP Tool Explorer
     APCORE_SERVE_EXPLORER=False,             # Enable Tool Explorer UI in MCP server
@@ -315,10 +323,10 @@ app.config.update(
     APCORE_SERVE_EXPLORER_PROJECT_URL=None,  # Project URL in explorer footer
 
     # Observability
-    APCORE_TRACING_ENABLED=False,       # Enable distributed tracing
-    APCORE_TRACING_EXPORTER="stdout",   # Exporter: stdout, memory, otlp
-    APCORE_TRACING_OTLP_ENDPOINT=None,  # OTLP collector URL (e.g. "http://localhost:4317")
-    APCORE_TRACING_SERVICE_NAME="flask-apcore",  # Service name for traces
+    APCORE_TRACING_ENABLED=False,       # Accepted but ignored in 0.35 (in-tree tracing retired; use OpenTelemetry)
+    APCORE_TRACING_EXPORTER="stdout",   # Legacy setting (accepted, no effect)
+    APCORE_TRACING_OTLP_ENDPOINT=None,  # Legacy setting (accepted, no effect)
+    APCORE_TRACING_SERVICE_NAME="flask-apcore",  # Legacy setting (accepted, no effect)
     APCORE_METRICS_ENABLED=False,       # Enable metrics collection
     APCORE_METRICS_BUCKETS=None,        # Custom histogram buckets (list of floats)
     APCORE_LOGGING_ENABLED=False,       # Enable structured logging
@@ -333,29 +341,30 @@ app.config.update(
 
 ## Observability
 
-Enable tracing, metrics, and structured logging:
+Enable metrics and structured logging:
 
 ```python
 app.config.update(
-    APCORE_TRACING_ENABLED=True,
-    APCORE_TRACING_EXPORTER="otlp",
-    APCORE_TRACING_OTLP_ENDPOINT="http://localhost:4317",
     APCORE_METRICS_ENABLED=True,
     APCORE_LOGGING_ENABLED=True,
     APCORE_LOGGING_FORMAT="json",
 )
 ```
 
-When observability is enabled, the following middleware is automatically wired into the Executor:
+When observability is enabled, the following Step 11 `OutcomeObserver`s are automatically wired into the Executor:
 
-| Middleware | Trigger | Purpose |
+| Observer | Trigger | Purpose |
 |---|---|---|
-| TracingMiddleware | `TRACING_ENABLED` | Distributed tracing spans |
-| MetricsMiddleware | `METRICS_ENABLED` | Latency histograms, call counts |
-| ObsLoggingMiddleware | `LOGGING_ENABLED` | Structured log entries |
-| ErrorHistoryMiddleware | Any of above | Ring buffer of recent errors |
-| UsageMiddleware | `METRICS_ENABLED` | Per-module usage stats and trends |
-| PlatformNotifyMiddleware | `SYS_MODULES_EVENTS_ENABLED` | Threshold-based event emission |
+| `MetricsObserver` (`apcore_kit.ops`) | `METRICS_ENABLED` | Latency histograms, call counts |
+| `LoggingObserver` (`apcore_kit.ops`) | `LOGGING_ENABLED` | Structured log entries |
+| `ErrorHistoryObserver` (`apcore_kit.core.perception`) | Any of above | Ring buffer of recent errors |
+| `UsageObserver` (`apcore_kit.core.perception`) | `METRICS_ENABLED` | Per-module usage stats |
+| `ThresholdAlertObserver` (`apcore_kit.core.perception`) | `SYS_MODULES_EVENTS_ENABLED` + `METRICS_ENABLED` | Threshold-based event emission |
+
+> **Tracing:** APCore 0.35 retired its in-tree tracing middleware and exporters.
+> `APCORE_TRACING_*` settings remain accepted for configuration compatibility
+> but do not wire a tracing observer. Configure a standard OpenTelemetry SDK
+> in the host application for span export.
 
 ## System Modules
 
@@ -368,7 +377,7 @@ app.config.update(
 )
 ```
 
-This registers:
+This registers (`apcore_kit.ops.register_sys_modules`):
 - `system.health.summary` / `system.health.module` — Health status
 - `system.manifest.full` / `system.manifest.module` — Module introspection
 - `system.usage.summary` / `system.usage.module` — Usage statistics
@@ -376,12 +385,13 @@ This registers:
 
 ## MCP Tool Explorer
 
-The MCP Tool Explorer is a browser UI provided by [apcore-mcp](https://github.com/aiperceivable/apcore-mcp) for inspecting registered modules and executing them interactively.
+The MCP Tool Explorer is a browser UI provided by [APCore Kit MCP](https://github.com/apstack/apcore-kit) for inspecting registered modules and executing them interactively.
 
-> **Security:** Without JWT authentication, Explorer endpoints are unauthenticated. Either enable `--jwt-secret` or only expose in development/staging environments.
+> **Security:** HTTP/SSE MCP serving in APCore 0.35 requires mandatory remote governance: configure `APCORE_ACL_PATH` (default-deny authorizer) and JWT authentication (`--jwt-secret` / `APCORE_SERVE_JWT_SECRET`). The server compiles a fail-closed `BoundEntry` with an audit sink before it starts; without those inputs the network transport refuses to start. Local `stdio` serving remains available for single-principal use.
 
 ```bash
-flask apcore serve --http --explorer --allow-execute \
+flask apcore serve --http --jwt-secret "change-me-in-production" \
+    --explorer --allow-execute \
     --explorer-title "My API Tools" \
     --explorer-project-name "My Project"
 ```
@@ -390,7 +400,7 @@ Browse to `http://127.0.0.1:9100/explorer/` to view the interactive explorer wit
 
 ## JWT Authentication
 
-Protect MCP endpoints with JWT Bearer tokens (requires `apcore-mcp>=0.23.4`, HTTP transports only):
+Protect MCP endpoints with JWT Bearer tokens (requires `apcore-kit[mcp]>=0.3.0`; HTTP/SSE transports also require `APCORE_ACL_PATH` for remote governance):
 
 ```bash
 flask apcore serve --http \
@@ -404,20 +414,27 @@ flask apcore serve --http \
 When JWT is enabled:
 - All MCP endpoints require a valid `Authorization: Bearer <token>` header
 - The Explorer UI shows a token input field for authentication
-- Use `--no-require-auth` to allow unauthenticated access
-- Use `--exempt-paths` to bypass auth for specific paths
+- Local stdio serving can relax auth with `--no-require-auth`; HTTP/SSE remote governance requires mandatory authentication
+- Use `--exempt-paths` to bypass auth for specific paths (governed network surfaces limit exemptions to `/health` and `/metrics`)
 
 ## Approval System
 
-Require approval for module execution (apcore-mcp 0.8.0+):
+Require approval for module execution:
 
 ```bash
 # Interactive approval via MCP elicitation
-flask apcore serve --http --approval elicit
+flask apcore serve --http --jwt-secret "change-me-in-production" --approval elicit
 
 # Auto-approve all (testing)
-flask apcore serve --http --approval auto-approve
+flask apcore serve --http --jwt-secret "change-me-in-production" --approval auto-approve
 ```
+
+In APCore 0.35, approval handlers implement the three-method `ApprovalHandler`
+protocol (`request_approval`, `verify_approval`, `consume_approval`).
+`auto-approve` and `always-deny` map to
+`InMemoryApprovalHandler(default_decision="approved" | "rejected")`.
+Custom policies subclass `InMemoryApprovalHandler` and override
+`request_approval`.
 
 ## Docker Demo
 
@@ -435,23 +452,25 @@ See [examples/demo/README.md](examples/demo/README.md) for full details.
 ```python
 from flask_apcore import (
     Apcore,             # Flask Extension (unified entry point)
-    module,             # @module decorator
+    module,             # @module decorator (apcore_kit.core.decorator)
     Registry,           # Module registry
-    Executor,           # Module executor with middleware pipeline
+    Executor,           # Governed module executor
     Context,            # Request context
     Identity,           # User identity
-    ACL,                # Access control list
-    Config,             # Executor configuration
-    Middleware,          # Middleware base class
+    ACL,                # Access control list (apcore_kit.config)
+    ACLRule,            # ACL rule
+    ACLAuthorizer,      # Core Authorizer adapter for ACL
+    Config,             # Config Bus (apcore_kit.config)
     ModuleAnnotations,  # Behavioral hints (readonly, destructive, etc.)
     ModuleDescriptor,   # Module metadata
     FunctionModule,     # Module wrapper for functions
     PreflightResult,    # Preflight validation result
     # Approval system
     ApprovalHandler,
-    AutoApproveHandler,
-    AlwaysDenyHandler,
-    # Events
+    InMemoryApprovalHandler,
+    ApprovalRequest,
+    ApprovalResult,
+    # Events (apcore_kit.runtime)
     EventEmitter,
     EventSubscriber,
     ApCoreEvent,
@@ -463,10 +482,27 @@ from flask_apcore import (
     ACLDeniedError,
     SchemaValidationError,
     InvalidInputError,
-    # System modules
+    # System modules (apcore_kit.ops)
     register_sys_modules,
 )
 ```
+
+### Migrating from APCore 0.33/0.34
+
+- Dependencies move from `apcore` + `apcore-toolkit` + `apcore-mcp` (+ `apcore-cli` / `apcore-a2a`) to
+  `apcore-kit[toolkit]` with `apcore-kit[mcp]` and `apcore-kit[cli]` extras.
+- Imports move to `apcore_kit.core`, `apcore_kit.config`, `apcore_kit.runtime`,
+  `apcore_kit.ops`, `apcore_kit.toolkit`, `apcore_kit.mcp`, and `apcore_kit.cli`.
+- `Middleware`, `ExtensionManager`, `AutoApproveHandler`, `AlwaysDenyHandler`,
+  tracing middleware/exporters, and `apcore.observability.*` were removed.
+  `APCORE_MIDDLEWARES` now accepts Step 11 `OutcomeObserver` dotted paths;
+  observability uses the observer classes listed above.
+- ACLs are wrapped in `ACLAuthorizer` and supplied to `Executor(...)` at
+  construction. `APCORE_EXECUTOR_CONFIG` is compiled into `ExecutorSettings`;
+  retired `middleware` / `pipeline` keys fail with `CONFIG_INVALID`.
+- `apcore.extension_manager` is removed. The `Apcore` extension stores
+  `registry`, `executor`, `settings`, observers, and collectors in
+  `app.extensions["apcore"]`.
 
 ## Development
 

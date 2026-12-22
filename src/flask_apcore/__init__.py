@@ -1,46 +1,35 @@
-"""flask-apcore: Flask Extension for apcore AI-Perceivable Core integration."""
+"""flask-apcore: Flask Extension for APCore (apcore-kit) integration."""
 
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _get_version
 
-from flask_apcore.extension import Apcore
-
-from apcore import module
-
-from apcore import (
-    ACL,
-    Config,
+from apcore_kit.config import ACL, ACLAuthorizer, ACLRule, Config
+from apcore_kit.core import (
+    ACLDeniedError,
+    ApprovalHandler,
+    ApprovalRequest,
+    ApprovalResult,
+    CancelToken,
     Context,
     Executor,
+    FunctionModule,
     Identity,
-    Middleware,
+    InMemoryApprovalHandler,
+    InvalidInputError,
     ModuleAnnotations,
     ModuleDescriptor,
-    Registry,
-    # Approval system (0.7.0+)
-    ApprovalHandler,
-    AutoApproveHandler,
-    AlwaysDenyHandler,
-    # Cancellation (0.8.0+)
-    CancelToken,
-    # Events (0.11.0+)
-    EventEmitter,
-    EventSubscriber,
-    ApCoreEvent,
-    # Preflight (0.9.0+)
-    PreflightResult,
-    # Module types
-    FunctionModule,
-    ModuleExample,
-    # Errors
     ModuleError,
+    ModuleExample,
     ModuleNotFoundError,
-    ACLDeniedError,
+    PreflightResult,
+    Registry,
     SchemaValidationError,
-    InvalidInputError,
-    # System modules (0.11.0+)
-    register_sys_modules,
 )
+from apcore_kit.core.decorator import module
+from apcore_kit.ops import register_sys_modules
+from apcore_kit.runtime import ApCoreEvent, EventEmitter, EventSubscriber
+
+from flask_apcore.extension import Apcore
 
 
 try:
@@ -53,18 +42,20 @@ __all__ = [
     "__version__",
     "module",
     "ACL",
+    "ACLRule",
+    "ACLAuthorizer",
     "Config",
     "Context",
     "Executor",
     "Identity",
-    "Middleware",
     "ModuleAnnotations",
     "ModuleDescriptor",
     "Registry",
     # Approval system
     "ApprovalHandler",
-    "AutoApproveHandler",
-    "AlwaysDenyHandler",
+    "InMemoryApprovalHandler",
+    "ApprovalRequest",
+    "ApprovalResult",
     # Cancellation
     "CancelToken",
     # Events

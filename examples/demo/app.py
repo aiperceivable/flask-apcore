@@ -4,18 +4,26 @@ Demonstrates:
 - Flask CRUD routes with Pydantic schemas
 - Automatic route scanning and annotation inference
 - @module decorator for standalone modules
-- Observability (tracing, metrics, structured logging)
-- MCP server via streamable-http transport
-- JWT authentication for MCP endpoints (apcore-mcp 0.7.0+)
-- Approval system for destructive operations (apcore-mcp 0.8.0+)
-- Output formatting with apcore-toolkit (apcore-mcp 0.10.0+)
+- Observability (metrics, structured logging, error history, usage)
+- MCP server via streamable-http transport with APCore 0.35 remote governance
+- JWT authentication for MCP endpoints (apcore-kit[mcp])
+- Approval system for destructive operations
+- Output formatting with apcore_kit.toolkit
 """
 from __future__ import annotations
+
+import os
+from pathlib import Path
 
 from flask import Flask
 from pydantic import BaseModel
 
 from flask_apcore import Apcore, module
+
+# HTTP/SSE MCP serving requires a default-deny ACL for remote governance.
+# This demo ships a permissive policy so every route is exposed; replace it
+# with real rules in production.
+os.environ.setdefault("APCORE_ACL_PATH", str(Path(__file__).parent / "acl.yaml"))
 
 
 # ---------------------------------------------------------------------------
@@ -61,28 +69,24 @@ app.config.update(
     APCORE_AUTO_DISCOVER=True,
     APCORE_MODULE_DIR="apcore_modules/",
     APCORE_MODULE_PACKAGES=["app"],
+    APCORE_ACL_PATH=os.environ["APCORE_ACL_PATH"],
     APCORE_SERVE_TRANSPORT="streamable-http",
     APCORE_SERVE_HOST="0.0.0.0",
     APCORE_SERVE_PORT=9100,
     APCORE_SERVER_NAME="task-manager-mcp",
-    APCORE_TRACING_ENABLED=True,
-    APCORE_TRACING_EXPORTER="stdout",
+    # In-tree tracing was retired in APCore 0.35; use OpenTelemetry in the host.
     APCORE_METRICS_ENABLED=True,
     APCORE_LOGGING_ENABLED=True,
     APCORE_LOGGING_FORMAT="json",
     APCORE_SERVE_VALIDATE_INPUTS=True,
-    # JWT Authentication (apcore-mcp 0.7.0+)
-    # Uncomment and set a secret to enable JWT auth on HTTP transports:
-    # APCORE_SERVE_JWT_SECRET="change-me-in-production",
-    # APCORE_SERVE_JWT_ALGORITHM="HS256",
-    # APCORE_SERVE_JWT_AUDIENCE="task-manager",
-    # APCORE_SERVE_JWT_ISSUER="https://auth.example.com",
-    # Approval system (apcore-mcp 0.8.0+)
+    # JWT Authentication (required for HTTP/SSE remote governance in 0.35)
+    # Set APCORE_SERVE_JWT_SECRET or pass --jwt-secret; see README.
+    # Approval system
     # Uncomment to require approval for destructive/approval-required modules:
     # APCORE_SERVE_APPROVAL="elicit",
-    # Output formatter (apcore-mcp 0.10.0+)
+    # Output formatter (apcore-kit)
     # Uncomment to format MCP tool results as Markdown:
-    # APCORE_SERVE_OUTPUT_FORMATTER="apcore_toolkit.to_markdown",
+    # APCORE_SERVE_OUTPUT_FORMATTER="apcore_kit.toolkit.to_markdown",
 )
 
 

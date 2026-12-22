@@ -4,8 +4,8 @@ from __future__ import annotations
 
 
 import pytest
-from apcore import ModuleAnnotations, Registry
-from apcore_toolkit import flatten_pydantic_params, resolve_target
+from apcore_kit.core import Context, ModuleAnnotations, Registry
+from apcore_kit.toolkit import flatten_pydantic_params, resolve_target
 
 from flask_apcore.output.registry_writer import RegistryWriter
 from flask_apcore.scanners.base import ScannedModule
@@ -46,7 +46,7 @@ def _make_module(
 
 
 class TestResolveTarget:
-    """Test resolve_target helper (from apcore-toolkit)."""
+    """Test resolve_target helper (from apcore_kit.toolkit)."""
 
     def test_resolves_function(self):
         func = resolve_target("tests._test_target_module:sample_handler")
@@ -191,7 +191,7 @@ class TestRegistryWriter:
 
 
 # ---------------------------------------------------------------------------
-# flatten_pydantic_params (from apcore-toolkit)
+# flatten_pydantic_params (from apcore_kit.toolkit)
 # ---------------------------------------------------------------------------
 
 
@@ -252,7 +252,6 @@ class TestFlattenPydanticParams:
         writer.write([mod], registry)
 
         fm = registry.get("create_item.post")
-        from apcore import Context
 
         result = fm.execute({"title": "Test", "description": "Desc", "done": True}, Context.create())
         assert result["id"] == 1

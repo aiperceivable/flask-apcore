@@ -1,4 +1,4 @@
-"""Flask Extension for apcore AI-Perceivable Core integration.
+"""Flask Extension for APCore (apcore-kit) integration.
 
 Provides the Apcore class as a unified entry point following Flask's
 Extension pattern. All apcore components (Registry, Executor, Context,
@@ -7,12 +7,11 @@ Observability, Events, System Modules) are accessible via properties.
 init_app flow:
 1. load_settings(app)
 2. Create Registry
-3. Create ExtensionManager, register event listeners
-4. Call setup_observability(settings, ext_data)
-5. Register CLI commands
-6. Auto-discover if enabled (load bindings + scan packages)
-7. Register system modules if enabled
-8. Store everything in app.extensions["apcore"]
+3. Call setup_observability(settings, ext_data)
+4. Register CLI commands
+5. Auto-discover if enabled (load bindings + scan packages)
+6. Register system modules if enabled
+7. Store everything in app.extensions["apcore"]
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ if TYPE_CHECKING:
 
 from flask_apcore.config import load_settings
 from flask_apcore.observability import setup_observability
-from flask_apcore.registry import get_executor, get_registry
+from flask_apcore.registry import build_executor, get_executor, get_registry
 
 logger = logging.getLogger("flask_apcore")
 
@@ -94,14 +93,13 @@ class Apcore:
         This method:
         1. Validates APCORE_* configuration in app.config
         2. Creates the app-scoped Registry singleton
-        3. Creates ExtensionManager and registers event listeners
-        4. Sets up observability (tracing, metrics, logging)
-        5. Registers the Click CLI command group
-        6. If APCORE_AUTO_DISCOVER is True:
+        3. Sets up Step 11 observability OutcomeObservers
+        4. Registers the Click CLI command group
+        5. If APCORE_AUTO_DISCOVER is True:
            a. Loads YAML binding files from APCORE_MODULE_DIR
            b. Scans for @module-decorated functions in configured packages
-        7. Registers system modules if APCORE_SYS_MODULES_ENABLED is True
-        8. Stores everything in app.extensions["apcore"]
+        6. Registers system modules if APCORE_SYS_MODULES_ENABLED is True
+        7. Stores everything in app.extensions["apcore"]
 
         Args:
             app: Flask application instance.
@@ -113,39 +111,33 @@ class Apcore:
         settings = load_settings(app)
 
         # 2. Create Registry
-        from apcore import Registry
+        from apcore_kit.core import Registry
 
         registry = Registry()
 
-        # 3. Create ExtensionManager
-        from apcore import ExtensionManager
-
-        ext_mgr = ExtensionManager()
-
-        # 4. Set up observability — populates ext_data with middlewares
+        # 3. Set up observability — populates ext_data with outcome observers
         ext_data: dict[str, Any] = {
             "registry": registry,
             "executor": None,  # Lazily created by get_executor()
             "settings": settings,
-            "extension_manager": ext_mgr,
         }
         setup_observability(settings, ext_data)
 
         # Store in app.extensions
         app.extensions["apcore"] = ext_data
 
-        # 5. Register CLI commands
+        # 4. Register CLI commands
         from flask_apcore.cli import apcore_cli
 
         app.cli.add_command(apcore_cli)
 
         logger.debug("flask-apcore initialized for app %s", app.name)
 
-        # 6. Auto-discover if enabled
+        # 5. Auto-discover if enabled
         if settings.auto_discover:
             self._register_event_listeners(registry)
 
-            # 6a. Load YAML binding files
+            # 5a. Load YAML binding files
             module_dir = Path(settings.module_dir)
             if module_dir.exists() and module_dir.is_dir():
                 self._load_bindings(registry, str(module_dir), settings.binding_pattern)
@@ -155,11 +147,11 @@ class Apcore:
                     module_dir,
                 )
 
-            # 6b. Scan packages for @module-decorated functions
+            # 5b. Scan packages for @module-decorated functions
             if settings.module_packages:
                 self._scan_packages_for_modules(registry, settings.module_packages)
 
-            # 6c. Flatten Pydantic model params for all registered modules
+            # 5c. Flatten Pydantic model params for all registered modules
             self._flatten_registered_modules(registry)
 
             logger.info(
@@ -169,7 +161,7 @@ class Apcore:
         else:
             logger.debug("Auto-discovery disabled (APCORE_AUTO_DISCOVER=False)")
 
-        # 7. Register system modules if enabled
+        # 6. Register system modules if enabled
         if settings.sys_modules_enabled:
             self._register_sys_modules(ext_data, settings)
 
@@ -211,11 +203,6 @@ class Apcore:
     def events(self) -> Any:
         """The EventEmitter, or None if events disabled."""
         return _get_ext_data().get("event_emitter")
-
-    @property
-    def extension_manager(self) -> Any:
-        """The apcore ExtensionManager."""
-        return _get_ext_data()["extension_manager"]
 
     # -----------------------------------------------------------------------
     # Convenience methods — delegate to Executor
@@ -313,7 +300,7 @@ class Apcore:
 
     def _flatten_registered_modules(self, registry: Any) -> None:
         """Re-register modules whose functions have Pydantic model parameters."""
-        from apcore_toolkit import flatten_pydantic_params as _flatten_pydantic_params
+        from apcore_kit.toolkit import flatten_pydantic_params as _flatten_pydantic_params
 
         for module_id in list(registry.module_ids):
             module = registry.get(module_id)
@@ -324,7 +311,7 @@ class Apcore:
             if wrapped is func:
                 continue
 
-            from apcore import FunctionModule
+            from apcore_kit.core import FunctionModule
 
             new_module = FunctionModule(
                 func=wrapped,
@@ -337,7 +324,7 @@ class Apcore:
                 metadata=getattr(module, "metadata", None),
                 display=getattr(module, "display", None),
                 examples=getattr(module, "examples", None),
-                # apcore 0.33.0 added resources (e.g. a per-module timeout);
+                # Preserve declared resources (e.g. a per-module timeout);
                 # rebuilding the module must not drop it.
                 resources=getattr(module, "resources", None),
             )
@@ -348,14 +335,14 @@ class Apcore:
     def _load_bindings(self, registry: Any, module_dir: str, pattern: str) -> None:
         """Load YAML binding files from the module directory."""
         try:
-            from apcore import BindingLoader
+            from apcore_kit.toolkit import BindingLoader
 
             loader = BindingLoader()
             modules = loader.load_binding_dir(str(module_dir), registry, pattern=pattern)
             count = len(modules) if modules else 0
             logger.info("Loaded %d binding modules from %s", count, module_dir)
         except ImportError:
-            logger.warning("apcore.BindingLoader not available; skipping binding file loading")
+            logger.warning("apcore_kit.toolkit.BindingLoader not available; skipping binding file loading")
         except Exception:
             logger.exception("Error loading binding files from %s", module_dir)
 
@@ -403,18 +390,17 @@ class Apcore:
                 )
 
     def _register_sys_modules(self, ext_data: dict[str, Any], settings: Any) -> None:
-        """Register apcore system modules (health, manifest, usage, control)."""
+        """Register APCore Kit ops system modules (health, manifest, usage, control)."""
         try:
-            from apcore import Config, register_sys_modules
+            from apcore_kit.config import Config
+            from apcore_kit.ops import register_sys_modules
+            from flask_apcore.registry import resolve_authorizer
 
             registry = ext_data["registry"]
 
             executor = ext_data.get("executor")
             if executor is None:
-                from apcore import Executor
-
-                obs_middlewares = ext_data.get("observability_middlewares", [])
-                executor = Executor(registry, middlewares=obs_middlewares)
+                executor = build_executor(ext_data)
                 ext_data["executor"] = executor
 
             config_data: dict[str, Any] = {
@@ -427,20 +413,35 @@ class Apcore:
             }
             config = Config(data=config_data)
             metrics_collector = ext_data.get("metrics_collector")
+            if ext_data.get("usage_collector") is None:
+                from apcore_kit.ops import UsageCollector, UsageObserver
 
-            context = register_sys_modules(
+                usage_collector = UsageCollector()
+                ext_data["usage_collector"] = usage_collector
+                ext_data.setdefault("outcome_observers", []).append(UsageObserver(usage_collector))
+
+            emitter = ext_data.get("event_emitter")
+            if settings.sys_modules_events_enabled and emitter is None:
+                from apcore_kit.runtime import EventEmitter
+
+                emitter = EventEmitter()
+                ext_data["event_emitter"] = emitter
+
+            registered = register_sys_modules(
                 registry=registry,
-                executor=executor,
                 config=config,
                 metrics_collector=metrics_collector,
+                usage_collector=ext_data.get("usage_collector"),
+                authorizer=resolve_authorizer(settings),
+                emitter=emitter,
             )
-            ext_data["sys_modules_context"] = context
+            ext_data["sys_module_ids"] = registered
 
             logger.info(
                 "flask-apcore: system modules registered (%d modules)",
-                sum(1 for mid in registry.module_ids if mid.startswith("system.")),
+                len(registered),
             )
         except ImportError:
-            logger.warning("apcore.register_sys_modules not available; upgrade to apcore>=0.11.0 for system modules")
+            logger.warning("apcore_kit.ops.register_sys_modules not available; skipping system modules")
         except Exception:
             logger.exception("Error registering system modules")
